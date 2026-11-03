@@ -22,6 +22,11 @@
 
 ## Step 3: ledger / dedup / lock / boards / resolver
 - [ ] see plan
+- [ ] After the project_root() resolver ships, rewrite the LESSONS head rule "log_lesson.py and
+      flow-board.py derive the slug from cwd; confirm cwd is the project root first" to match
+      the resolver order (--project, CLAUDE_PROJECT_DIR, git common-dir parent, cwd)
+- [ ] When splitting the finance-tracker board, move the contaminated-workbook recovery playbook
+      (now a tail block, moved from the LESSONS head 2026-11-02) into that board's HEAD
 
 ## Step 4: plugin cutover
 - [ ] see plan
