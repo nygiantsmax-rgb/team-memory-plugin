@@ -133,7 +133,9 @@ def main():
     no_repo_a, no_repo_m = os.path.join(scratch, "agents-norepo"), os.path.join(scratch, "am-norepo")
     os.makedirs(no_repo_a)
     os.makedirs(no_repo_m)
-    env = dict(os.environ, TEAM_MEMORY_DIR=tm, AGENTS_DIR=no_repo_a, AGENT_MEMORY_DIR=no_repo_m)
+    backup_dir = os.path.join(scratch, "backups")   # never the real OneDrive backup folder
+    env = dict(os.environ, TEAM_MEMORY_DIR=tm, AGENTS_DIR=no_repo_a, AGENT_MEMORY_DIR=no_repo_m,
+               TEAM_MEMORY_BACKUP_DIR=backup_dir)
     heads_before = live_heads()
     lessons = os.path.join(tm, "LESSONS.md")
     live_head = open(lessons, encoding="utf-8-sig").read()
@@ -575,6 +577,67 @@ def main():
     rc, out, secs = run("hook-status.py", {"cwd": tmpcwd, "source": "startup"}, env_nocpd)
     check("go to projects/_unscoped/" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
           "banner warns that an unscoped session's rows go to _unscoped")
+
+    # --- item 3: git-bundle backups (scratch destination, scratch repos only)
+    def mkrepo(path):
+        os.makedirs(path, exist_ok=True)
+        g2 = lambda *a: subprocess.run(["git", "-C", path] + list(a), capture_output=True, text=True)
+        g2("init", "-q", "-b", "main")
+        open(os.path.join(path, "f.md"), "w").write("x " + os.path.basename(path))
+        g2("add", "-A")
+        g2("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+        return path
+    bk_a, bk_m = mkrepo(os.path.join(scratch, "bk-agents")), mkrepo(os.path.join(scratch, "bk-am"))
+    env_bk = dict(env_git, AGENTS_DIR=bk_a, AGENT_MEMORY_DIR=bk_m)
+    bstat = os.path.join(tm, "state", "backup-status.json")
+    p = subprocess.run(["py", os.path.join(SCRIPTS, "backup-memory.py"), "--force", "--quiet"], env=env_bk, capture_output=True)
+    st = json.load(open(bstat, encoding="utf-8"))
+    today = time.strftime("%Y%m%d")
+    check(st["ok"] and all(r["verify"] == "OK" for r in st["repos"].values()) and len(st["repos"]) == 3
+          and all(os.path.isfile(os.path.join(backup_dir, "%s-%s.bundle" % (n, today))) for n in st["repos"]),
+          "backup: 3 bundles created and verified (%s)" % {n: r["verify"][:20] for n, r in st["repos"].items()})
+    rc_dir = os.path.join(scratch, "restore-test")
+    subprocess.run(["git", "clone", "-q", os.path.join(backup_dir, "team-memory-%s.bundle" % today), rc_dir], capture_output=True)
+    check(subprocess.run(["git", "-C", rc_dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+          == tg("rev-parse", "HEAD").stdout.strip(), "backup: team-memory bundle clones back to the same HEAD")
+    b = banner(env_bk)
+    check("BACKUP   last %s-%s-%s OK (3 bundles" % (today[:4], today[4:6], today[6:]) in b, "banner shows last backup OK")
+    # retention: 30 consecutive old days + one per month back 9 months -> 14 newest + 6 monthly firsts
+    from datetime import date, timedelta
+    fake = [(date.today() - timedelta(days=i)).strftime("%Y%m%d") for i in range(1, 31)]
+    fake += [(date.today().replace(day=1) - timedelta(days=31 * k)).replace(day=1).strftime("%Y%m%d") for k in range(1, 10)]
+    for d in fake:
+        open(os.path.join(backup_dir, "agents-%s.bundle" % d), "w").write("fake")
+    subprocess.run(["py", os.path.join(SCRIPTS, "backup-memory.py"), "--force", "--quiet"], env=env_bk, capture_output=True)
+    left = sorted(f[7:15] for f in os.listdir(backup_dir) if f.startswith("agents-") and f.endswith(".bundle"))
+    months = sorted({d[:6] for d in left})
+    check(len([d for d in left if d >= sorted(left)[-14]]) == 14 and len(months) <= 7 and today in left
+          and min(left)[:6] >= sorted({d[:6] for d in fake + [today]})[-6],
+          "retention: 14 daily + first-of-month for 6 months kept, older pruned (%d left, months %s)" % (len(left), months))
+    # failure: an empty repo cannot be bundled -> FAILED, nothing pruned, banner warns
+    empty = os.path.join(scratch, "bk-empty")
+    os.makedirs(empty)
+    subprocess.run(["git", "-C", empty, "init", "-q"], capture_output=True)
+    for d in fake:
+        open(os.path.join(backup_dir, "agents-%s.bundle" % d), "w").write("fake")
+    n_before = len(os.listdir(backup_dir))
+    env_fail = dict(env_bk, AGENT_MEMORY_DIR=empty)
+    subprocess.run(["py", os.path.join(SCRIPTS, "backup-memory.py"), "--force", "--quiet"], env=env_fail, capture_output=True)
+    st = json.load(open(bstat, encoding="utf-8"))
+    check(not st["ok"] and "FAILED" in st["repos"]["agent-memory"]["verify"] and len(os.listdir(backup_dir)) >= n_before,
+          "failed backup: status FAILED and no older bundle deleted")
+    b = banner(env_fail)
+    check("FAILED" in b and "WARNING  backup FAILED" in b, "banner warns when the backup failed")
+    # the rollup starts the backup detached and does not wait for it
+    os.remove(bstat)
+    t0 = time.perf_counter()
+    rc, out, secs = run("rollup-runlog.py", {"cwd": CWD, "hook_event_name": "Stop"}, env_bk)
+    for _ in range(60):
+        if os.path.exists(bstat):
+            break
+        time.sleep(0.5)
+    check(secs < 5.0 and os.path.exists(bstat) and json.load(open(bstat, encoding="utf-8"))["ok"],
+          "rollup starts the backup detached (rollup %.2fs; backup completed on its own)" % secs)
 
     # --- item 4: revert wires settings.json to LIVE scripts (on a COPY of the real settings.json)
     live_clone = os.path.join(os.path.expanduser("~"), ".claude", "team-memory-plugin-live")

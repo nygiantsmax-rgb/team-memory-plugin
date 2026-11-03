@@ -82,7 +82,8 @@ def main():
     # redirect the rollup's daily-commit repos too, so no git commit can reach a live repo
     norepo = os.path.join(scratch, "norepo")
     os.makedirs(norepo, exist_ok=True)
-    env = dict(os.environ, TEAM_MEMORY_DIR=copy, AGENTS_DIR=norepo, AGENT_MEMORY_DIR=norepo)
+    env = dict(os.environ, TEAM_MEMORY_DIR=copy, AGENTS_DIR=norepo, AGENT_MEMORY_DIR=norepo,
+               TEAM_MEMORY_BACKUP_DIR=os.path.join(scratch, "backups"))
     payload = {"cwd": CWD, "source": "startup", "hook_event_name": "SessionStart"}
 
     # 1. bootstrap

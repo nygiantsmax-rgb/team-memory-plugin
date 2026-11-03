@@ -530,6 +530,32 @@ def main():
         daily_commit()
     except Exception:
         pass
+    try:
+        start_backup()
+    except Exception:
+        pass
+
+
+def start_backup():
+    """Once per day, after the daily save: start backup-memory.py DETACHED (git bundles of the three
+    repos to OneDrive). The Stop hook never waits for it; a failure only shows on the banner.
+    A failed day is retried on a later Stop, at most once an hour."""
+    status = _paths.state("backup-status.json")
+    today = datetime.now().strftime("%Y%m%d")
+    try:
+        st = json.load(open(status, encoding="utf-8"))
+        if st.get("date") == today and st.get("ok"):
+            return
+        when = datetime.fromisoformat(st.get("when", "2000-01-01T00:00:00"))
+        if st.get("date") == today and (datetime.now() - when).total_seconds() < 3600:
+            return
+    except (OSError, ValueError, TypeError):
+        pass
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backup-memory.py")
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    subprocess.Popen([sys.executable, script, "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import sys
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
@@ -121,6 +122,34 @@ def budgets(cwd):
     return "   ".join(out)
 
 
+BACKUP_FAILED = []
+
+
+def backup_line():
+    """'last 2026-11-03 OK (3 bundles, 1.2 MB) -> <dest>' or FAILED / stale / none yet."""
+    try:
+        st = json.load(open(_paths.state("backup-status.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        BACKUP_FAILED.append("no backup has run yet (backup-memory.py)")
+        return "none yet"
+    d = st.get("date", "?")
+    pretty = "%s-%s-%s" % (d[:4], d[4:6], d[6:8]) if len(d) == 8 else d
+    repos = st.get("repos", {})
+    size = sum(r.get("bytes", 0) for r in repos.values()) / 1048576.0
+    if not st.get("ok"):
+        bad = ["%s: %s" % (n, r.get("verify")) for n, r in repos.items() if r.get("verify") != "OK"]
+        BACKUP_FAILED.append("backup FAILED on %s (%s) -- older bundles kept" % (
+            pretty, "; ".join(bad)[:160] or st.get("error")))
+        return "last %s FAILED -> %s" % (pretty, st.get("dest"))
+    try:
+        age = (datetime.now() - datetime.strptime(d, "%Y%m%d")).days
+    except ValueError:
+        age = 0
+    if age > 2:
+        BACKUP_FAILED.append("last good backup is %d days old" % age)
+    return "last %s OK (%d bundles, %.1f MB) -> %s" % (pretty, len(repos), size, st.get("dest"))
+
+
 def over_budget_roles():
     """Role memory folders whose *.md total exceeds the SubagentStart budget (9k)."""
     try:
@@ -179,6 +208,7 @@ def main():
         "  WRITE    rollup-runlog [%s]    rollup-scorecard [%s]   (dream: %s)" % (
             st["rollup-runlog"], st["rollup-scorecard"], dream),
         "  INJECTED %s" % budgets(cwd),
+        "  BACKUP   %s" % backup_line(),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
     if slug_missing:
@@ -197,6 +227,8 @@ def main():
                     " (+%d more)" % more if more else ""))
     except Exception:
         pass
+    for b in BACKUP_FAILED:
+        lines.append("  WARNING  %s" % b)
     over = over_budget_roles()
     if over:
         lines.append("  WARNING  role memory over 9k (partly loaded; curator should trim): %s" % ", ".join(over))
