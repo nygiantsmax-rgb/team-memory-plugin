@@ -51,5 +51,19 @@
 - [ ] Curator: trim finance-tracker HEAD under 5,000 (its Build status section is not loaded today)
 - [ ] Curator: trim domain-reviewer, interface-designer, oracle-verifier, qa under 9k, then drop their item 4
 
+## Step 3 follow-ups (done 2026-11-02)
+- [x] finance-tracker HEAD 2,722 chars (sections archived verbatim)
+- [x] subagent-doctrine.py: LESSONS head to named custom roles (no-tools quote test PASS)
+- [x] 4 role folders trimmed (user-approved proposals; 6.1k / 6.2k / 4.7k / 6.1k), item 4 removed; one startup hash
+- [x] Daily save commits hook-written paths only; agents/agent-memory warn-only
+- [x] deploy-to-bin refuses a dirty tree (snapshot-before-edits rule)
+
 ## Step 4: plugin cutover
-- [ ] see plan
+- [x] Gate: smoke + test_isolated 0 failures; validate passed; v2.0.0 pushed (c087cbb)
+- [x] Revert script tested on a copy
+- [x] settings.json backed up (settings.json.pre-plugin-20261102-222602), plugin installed + enabled,
+      settings hooks removed in one Edit, JSON valid
+- [x] Banner from plugin: all OK, no DOUBLE, nothing not loaded
+- [x] Headless session: exactly 1 inject-knowledge.log line; Stop rollup processed the inbox; shims 3/3
+- [x] SubagentStart via plugin: canary PASS
+- [x] HANDOFF.md + domains/memory-system.md: wiring lives in the plugin

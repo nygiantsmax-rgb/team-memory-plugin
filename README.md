@@ -29,6 +29,13 @@ The plugin's install path is versioned and changes on update, so `bootstrap.py` 
 files on every session start as small forwarders to the installed copy. The original scripts get
 copied once to `bin/pre-plugin/` first. The hook scripts in `bin/` are left alone; they are the rollback.
 
+## Status
+
+Installed and live since 2026-11-02 (v2.0.0, `team-memory@team-memory-local`, user scope).
+A local-directory marketplace is read **straight from this folder** (`claude plugin list` shows
+"Read from: <this repo>"): a commit here is a deploy at the next session, and moving or deleting
+this folder disables every hook. Gate every commit with `py tests\smoke.py <scratch>`.
+
 ## Install (local marketplace)
 
 ```powershell
