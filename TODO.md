@@ -63,6 +63,15 @@
 - [x] tools\deploy.ps1: refuses dirty tree / un-bumped version / failing smoke; push, update, record check, canary
 - [x] Comment probe reverted; deployed as 2.0.2 via deploy.ps1
 
+## LIVE copy (2026-11-03)
+- [x] LIVE clone at ~/.claude/team-memory-plugin-live; marketplace re-pointed; plugin list "Read from" = LIVE
+- [x] Check 1: fresh session hooks run from LIVE\scripts
+- [x] Check 2: bin forwarders (log_lesson, flow-board, set-tiers) point at LIVE
+- [x] Check 3: uncommitted DEV edit (banner DEVTEST) did not reach a new session
+- [x] tools\deploy-plugin.ps1 (replaces deploy.ps1): + LIVE fast-forward, fresh-session ran-from check
+- [ ] Check 4: deploy 2.0.3 moves LIVE forward; hooks from LIVE; canary PASS
+- [ ] Items 2 (stray project folders) and 3 (off-machine backup) from the user's earlier message: text not received
+
 ## Step 4: plugin cutover
 - [x] Gate: smoke + test_isolated 0 failures; validate passed; v2.0.0 pushed (c087cbb)
 - [x] Revert script tested on a copy

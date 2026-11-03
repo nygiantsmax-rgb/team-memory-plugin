@@ -32,41 +32,42 @@ copied once to `bin/pre-plugin/` first. The hook scripts in `bin/` are left alon
 ## Status
 
 Installed and live since 2026-11-02 (`team-memory@team-memory-local`, user scope).
-Location: **`C:\Users\nygia\dev\team-memory-plugin`** (moved out of OneDrive 2026-11-03).
 
-### Where the hooks actually run (measured 2026-11-03)
+### Two clones, one runtime (2026-11-03)
 
-- Claude Code keeps an install copy in `~/.claude/plugins/cache/team-memory-local/team-memory/<version>`
-  and records `version` + `gitCommitSha` for it in `~/.claude/plugins/installed_plugins.json`. That
-  copy is refreshed ONLY by `claude plugin update` after a version bump. A commit without a bump left
-  the cache untouched.
-- But for this local-directory marketplace the hooks **execute from this folder**: in fresh headless
-  sessions the banner reported `scripts at C:\Users\nygia\dev\team-memory-plugin\scripts` both before
-  and after the update. So any file SAVED here, committed or not, is live at the next session.
-- Consequences: never leave work in progress in this folder (edit on a branch or in a second clone,
-  bring only smoke-green commits here); deploy every change with `tools\deploy.ps1` so the install
-  record and cache match HEAD; moving or deleting this folder disables every hook.
+| Clone | Path | Role |
+|---|---|---|
+| DEV | `C:\Users\nygia\dev\team-memory-plugin` | where you edit and test. Sessions NEVER load it. |
+| LIVE | `C:\Users\nygia\.claude\team-memory-plugin-live` | the local marketplace points here. Hooks execute from here. Never edit it by hand. |
+| cache | `~/.claude/plugins/cache/team-memory-local/team-memory/<version>` | an install record written by `claude plugin update`. **Never used** to run hooks. Do not edit or rely on it. |
+
+**Hooks run from wherever the local marketplace points** (`claude plugin list` "Read from", and
+the startup banner's `scripts at ...` line names the copy that actually ran). Measured
+2026-11-03: with the marketplace on a folder, hooks ran from that folder before and after
+`claude plugin update`, and a commit without a version bump left the cache untouched. With the
+marketplace on LIVE, an uncommitted edit in DEV did not reach a new session.
 
 ### Deploy procedure (the only supported way)
 
-1. `py tests\smoke.py <scratch>` passes (0 failures).
-2. Bump `version` in `.claude-plugin\plugin.json`.
-3. Commit (the tree must be clean).
-4. `powershell -File tools\deploy.ps1`. It refuses on a dirty tree, an un-bumped version, or a
-   failing smoke run, then pushes, runs `claude plugin update`, checks that the install record
-   equals HEAD, and runs `tools\canary.ps1` (headless SubagentStart check).
-5. New sessions pick the change up; running sessions keep their hooks until restart.
+1. Edit and commit in DEV; `py tests\smoke.py <scratch>` passes.
+2. Bump `version` in `.claude-plugin\plugin.json` and commit (DEV must be clean).
+3. From DEV: `powershell -File tools\deploy-plugin.ps1`. It refuses on a dirty DEV, an un-bumped
+   version or a failing smoke run. It then pushes, fast-forwards LIVE to that commit (refusing if
+   LIVE was edited or diverged), runs `claude plugin update`, checks the install record, checks a
+   fresh session runs hooks from LIVE, and runs the canary.
+4. New sessions pick the change up; running sessions keep their hooks until restart.
 
 ## Install / re-point (local marketplace)
 
 ```powershell
-claude plugin marketplace add "C:\Users\nygia\dev\team-memory-plugin"
+git clone https://github.com/nygiantsmax-rgb/team-memory-plugin.git "$env:USERPROFILE\.claude\team-memory-plugin-live"
+claude plugin marketplace add "$env:USERPROFILE\.claude\team-memory-plugin-live"
 claude plugin install team-memory@team-memory-local
 ```
 
-To move the folder again: clone it to the new place, `claude plugin marketplace remove team-memory-local`
-(this also uninstalls the plugin), `add` the new path, `install`, then start a session so
-bootstrap.py repoints the bin/ forwarders, and check `claude plugin list`.
+To move LIVE: clone it to the new place, `claude plugin marketplace remove team-memory-local`
+(this also uninstalls the plugin), `add` the new path, `install`, start a session so bootstrap.py
+repoints the bin/ forwarders, check `claude plugin list`, and update `-Live` in deploy-plugin.ps1.
 
 Then **remove the 7 team-memory hook entries from `~/.claude/settings.json`**. Hooks on one event
 run in parallel, so if both copies are wired, two rollups read the same inbox file and write duplicate
@@ -89,7 +90,7 @@ newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` s
   `_paths.is_phantom` (agent_type empty AND no own transcript) catches them, and they get a
   compact `kind: phantom` row and nothing else. The scorecard excludes them and reports their
   share. `tools/retag-phantoms.py` cleans up the history (by rule, with a backup).
-- Deploy: `powershell -File tools\deploy.ps1` (see Deploy procedure). The old pre-cutover
+- Deploy: `powershell -File tools\deploy-plugin.ps1` from DEV (see Deploy procedure). The old pre-cutover
   `deploy-to-bin.ps1` is retired: nothing executes `team-memory\bin` hook scripts any more (they
   are the rollback copy for `revert-to-settings-hooks.ps1`).
 
