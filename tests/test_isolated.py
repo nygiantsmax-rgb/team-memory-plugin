@@ -79,7 +79,10 @@ def main():
     kp = os.path.join(copy, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
     open(kp, "w", encoding="utf-8").write(NONCE + " board\n" + open(kp, encoding="utf-8").read())
 
-    env = dict(os.environ, TEAM_MEMORY_DIR=copy)
+    # redirect the rollup's daily-commit repos too, so no git commit can reach a live repo
+    norepo = os.path.join(scratch, "norepo")
+    os.makedirs(norepo, exist_ok=True)
+    env = dict(os.environ, TEAM_MEMORY_DIR=copy, AGENTS_DIR=norepo, AGENT_MEMORY_DIR=norepo)
     payload = {"cwd": CWD, "source": "startup", "hook_event_name": "SessionStart"}
 
     # 1. bootstrap

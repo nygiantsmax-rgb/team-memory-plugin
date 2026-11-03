@@ -38,7 +38,11 @@
 - [x] 3a: rollup role fallback = filename prefix before first '__'
 - [x] 3a: rename guard (4 real projects), worktree/subfolder/CLAUDE_PROJECT_DIR tests; banner warns unknown slug
 - [x] 3a: LESSONS head slug rule rewritten (head 6,851 chars)
-- [ ] 3b: rollup port + ledger seed + dedup + lock + divider fallback + daily commit (team-memory, agents, agent-memory)
+- [x] 3b: rollup-runlog.py (ps1 = UTF-8 wrapper): lock, ledger + first-run seed, exact + 3-gram
+      Jaccard dedup, atomic writes, divider fallback, cap 20, daily commit of 3 repos (10s timeout)
+- [x] 3b: consolidate ranks from ledger (hits x 0.5^(age/30)), PROMOTED RULES STILL FAILING, near-dups
+- [x] 3b: side-agent finding: 13 role files default run-log path -> inbox\<role>__<6 random>.md (agents e06b429)
+- [x] 3b: tests redirect AGENTS_DIR / AGENT_MEMORY_DIR; live repo HEADs asserted unchanged
 - [ ] 3c: board split (finance recovery playbook into HEAD) + inject-knowledge at 5,000
 - [ ] When splitting the finance-tracker board, move the contaminated-workbook recovery playbook
       (now a tail block, moved from the LESSONS head 2026-11-02) into that board's HEAD

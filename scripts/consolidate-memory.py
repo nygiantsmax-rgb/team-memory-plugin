@@ -199,6 +199,57 @@ def throttled(state, hours):
         return False
 
 
+LEDGER = os.path.join(BASE, "ledger.jsonl")
+HALF_LIFE_DAYS = 30.0
+
+
+def ledger_sections(now=None):
+    """Lines rendered from ledger.jsonl (written by rollup-runlog.py):
+    candidates ranked by hits * 0.5^(age_days/30), promoted rules still recurring, near-dups."""
+    now = now or datetime.now()
+    rows = []
+    try:
+        with open(LEDGER, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+
+    def score(r):
+        try:
+            age = (now - datetime.fromisoformat(r.get("last_seen") or r.get("first_seen"))).days
+        except (TypeError, ValueError):
+            age = 0
+        return r.get("hits", 1) * 0.5 ** (max(age, 0) / HALF_LIFE_DAYS)
+
+    def cell(t):
+        t = " ".join((t or "").split())
+        return (t[:CELL_CAP].rstrip() + " ...") if len(t) > CELL_CAP else t
+
+    out = ["", "## Promotion candidates from the ledger (score = hits x 0.5^(age_days/30))", ""]
+    cands = sorted((r for r in rows if r.get("status") == "candidate" and r.get("hits", 1) >= 2),
+                   key=score, reverse=True)
+    if cands:
+        out += ["| Score | Hits | Store | Lesson |", "|------:|-----:|-------|--------|"]
+        out += ["| %.2f | %d | %s | %s |" % (score(r), r["hits"], r.get("dest", "?"),
+                                              cell(r.get("norm_text")).replace("|", "\\|")) for r in cands[:15]]
+    else:
+        out.append("No repeated candidate lessons yet.")
+    failing = [r for r in rows if r.get("status") == "promoted" and r.get("hits_since_promotion", 0) >= 2]
+    out += ["", "## PROMOTED RULES STILL FAILING (rewrite or turn into a hook)", ""]
+    out += (["- (%d repeats since promotion) %s" % (r["hits_since_promotion"], cell(r.get("norm_text")))
+             for r in sorted(failing, key=lambda r: -r["hits_since_promotion"])] or ["None."])
+    near = [r for r in rows if r.get("near_dups")]
+    out += ["", "## Near-duplicates (from the ledger)", ""]
+    out += (["- %s \"%s\" <- %d near-duplicate(s), e.g. \"%s\"" % (
+        r.get("status"), cell(r.get("norm_text")), len(r["near_dups"]), cell(r["near_dups"][-1]))
+        for r in near] or ["None."])
+    return out
+
+
 def write_consolidation(candidates, llm_text):
     lines = ["# Memory Consolidation -- promotion candidates",
              "",
@@ -221,6 +272,7 @@ def write_consolidation(candidates, llm_text):
             lines.append("| %d | %s | %s |" % (
                 g["count"], ", ".join(sorted(g["stores"])),
                 cell.replace("|", "\\|")))
+    lines += ledger_sections()
     if llm_text:
         lines += ["", "## LLM promotion suggestions (draft -- review before applying)", "", llm_text]
     try:

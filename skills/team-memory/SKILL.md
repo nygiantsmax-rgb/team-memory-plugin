@@ -22,6 +22,14 @@ It lands in `projects/<slug>/inbox/`; the Stop hook rolls it into `RESUME.md`, t
 tail, and (with `--domain`) the project's knowledge board, then moves it to `inbox/processed/`.
 Write a log once; a rewritten log rolls up again as a duplicate block.
 
+Rollup behaviour worth knowing:
+- A repeated lesson (same project + role + text, or a 3-word-sequence overlap >= 0.8 with an
+  existing one) is not appended again; its `hits` count rises in `team-memory/ledger.jsonl`.
+  `CONSOLIDATION.md` ranks repeats and lists promoted rules that keep recurring.
+- Only one rollup runs at a time (state/rollup.lock). A session that finds the lock taken exits
+  at once, so a lesson that lands after the running rollup listed the inbox waits for the NEXT
+  turn's rollup. This is by design, not a lost lesson.
+
 ## Flow board (multi-agent flows only)
 
 ```powershell

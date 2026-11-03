@@ -10,6 +10,7 @@ Usage: py tests/smoke.py <scratch-dir>      Exit 0 = all pass, 1 = any failure.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,8 @@ SCRIPTS = os.path.join(REPO, "scripts")
 LIVE = os.path.join(os.path.expanduser("~"), ".claude", "team-memory")
 CWD = r"C:\Users\nygia\OneDrive\Desktop\Projects\Volitility Model"
 FIELD_CAP = 9500
+MARKER_TXT = "<!-- AUTO-APPENDED LESSONS BELOW"
+NONCE = "N%d" % int(time.time())
 UNI = "arrow \u2192 dash \u2014 ok"
 FAILS = []
 
@@ -51,6 +54,14 @@ REAL_PROJECTS = [
     r"C:\Users\nygia\OneDrive\Desktop\Projects\finance-tracker",
     r"C:\Users\nygia\OneDrive\Desktop\Claude setup",
 ]
+
+
+def live_heads():
+    out = {}
+    for d in (LIVE, LIVE_AM, os.path.join(os.path.expanduser("~"), ".claude", "agents")):
+        p = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True)
+        out[d] = (p.stdout or "").strip()
+    return out
 
 
 def am_snapshot():
@@ -118,7 +129,12 @@ def main():
         d = json.load(open(p, encoding="utf-8-sig"))
         d[key] = False
         json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
-    env = dict(os.environ, TEAM_MEMORY_DIR=tm)
+    # every git-touching path is redirected: the rollup's daily commit must never hit live repos
+    no_repo_a, no_repo_m = os.path.join(scratch, "agents-norepo"), os.path.join(scratch, "am-norepo")
+    os.makedirs(no_repo_a)
+    os.makedirs(no_repo_m)
+    env = dict(os.environ, TEAM_MEMORY_DIR=tm, AGENTS_DIR=no_repo_a, AGENT_MEMORY_DIR=no_repo_m)
+    heads_before = live_heads()
     lessons = os.path.join(tm, "LESSONS.md")
     live_head = open(lessons, encoding="utf-8-sig").read()
     marker = "<!-- AUTO-APPENDED LESSONS BELOW"
@@ -296,6 +312,132 @@ def main():
           "banner warns for a project with no folder")
     rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, env_nocpd)
     check("has no team-memory folder yet" not in out, "banner silent for a known project")
+
+    # --- 3b: rollup port: ledger seed, dedup, near-dup, lock, concurrency, divider, daily commit
+    def log(lesson, project="Volitility Model", role="smoke3b", domain=None):
+        cmd = ["py", os.path.join(SCRIPTS, "log_lesson.py"), "--project", project, "--role", role, "--lesson", lesson]
+        if domain:
+            cmd += ["--domain", domain]
+        subprocess.run(cmd, env=env_nocpd, cwd=CWD, capture_output=True)
+
+    def rollup():
+        return run("rollup-runlog.py", {"cwd": CWD, "hook_event_name": "Stop"}, env_nocpd)
+
+    def ledger_rows():
+        return [json.loads(l) for l in open(os.path.join(tm, "ledger.jsonl"), encoding="utf-8")]
+
+    def inbox_count():
+        return len([f for f in os.listdir(inbox) if f.endswith(".md")])
+
+    ledger = os.path.join(tm, "ledger.jsonl")
+    if os.path.exists(ledger):
+        os.remove(ledger)
+    rc, out, secs = rollup()
+    contract("rollup-runlog.py[seed]", rc, out, secs)
+    rows = ledger_rows()
+    promoted = [r for r in rows if r["status"] == "promoted"]
+    cands = [r for r in rows if r["status"] == "candidate"]
+    check(len(promoted) >= 20 and len(cands) >= 10,
+          "ledger seeded on first run (%d promoted, %d candidate rows)" % (len(promoted), len(cands)))
+    live_tail = open(lessons, encoding="utf-8-sig").read()
+    existing = re.search(r"(?m)^### \S+ - (.+?) / (.+?)\r?\nlesson: (.+)$", live_tail.split(MARKER_TXT, 1)[1])
+    if existing:
+        proj_e, role_e, les_e = existing.group(1).strip(), existing.group(2).strip(), existing.group(3).strip()
+        log(les_e, project=proj_e, role=role_e)
+        rollup()
+        after_txt = open(lessons, encoding="utf-8-sig").read()
+        check(after_txt.count(les_e) == 1, "seed recognizes an EXISTING lesson's first repeat (not re-appended)")
+
+    replay = "smoke replay lesson %s %s" % (NONCE, UNI)
+    log(replay)
+    rollup()
+    log(replay)
+    rc, out, secs = rollup()
+    check(rc == 0 and secs < 5.0, "rollup-runlog.py exit 0 in %.2fs" % secs)
+    txt = open(lessons, encoding="utf-8-sig").read()
+    row = [r for r in ledger_rows() if NONCE in r["norm_text"].upper() or "smoke replay lesson" in r["norm_text"]]
+    check(txt.count(replay) == 1 and row and row[0]["hits"] == 2,
+          "two-append replay: 1 block, hits=2 (blocks=%d hits=%s)" % (txt.count(replay), row[0]["hits"] if row else None))
+
+    head_now = txt[:txt.find(MARKER_TXT)]
+    bullets = sorted((l[2:].strip() for l in head_now.splitlines() if l.startswith("- ")), key=len)
+    longest = bullets[-1]
+    words = longest.split()
+    for n, swap in enumerate(("REWORDED", "ALTERED")):
+        w2 = list(words)
+        w2[len(w2) // 2 + n] = swap
+        log(" ".join(w2), role="smoke-para")
+        rollup()
+    txt = open(lessons, encoding="utf-8-sig").read()
+    hit = [r for r in ledger_rows() if r["status"] == "promoted" and r["hits_since_promotion"] >= 2]
+    check("REWORDED" not in txt and "ALTERED" not in txt, "near-duplicate of a HEAD rule appends nothing")
+    check(len(hit) == 1, "near-duplicate increments hits_since_promotion on the promoted row (%d rows >= 2)" % len(hit))
+    check("Near-duplicates logged by rollup" in open(os.path.join(tm, "CONSOLIDATION.md"), encoding="utf-8").read(),
+          "near-duplicate pair logged to CONSOLIDATION.md")
+    st = os.path.join(tm, "state", ".consolidate-state.json")
+    if os.path.exists(st):
+        os.remove(st)
+    run("consolidate-memory.py", {"cwd": CWD, "source": "startup"}, env_nocpd)
+    cons = open(os.path.join(tm, "CONSOLIDATION.md"), encoding="utf-8").read()
+    check("PROMOTED RULES STILL FAILING" in cons and "(2 repeats since promotion)" in cons,
+          "consolidate lists the promoted rule that keeps recurring")
+    check("Promotion candidates from the ledger" in cons, "consolidate ranks candidates from the ledger")
+
+    lockp = os.path.join(tm, "state", "rollup.lock")
+    log("lock test lesson one " + NONCE)
+    fd = os.open(lockp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    os.utime(lockp, (time.time() - 300, time.time() - 300))
+    rollup()
+    check(inbox_count() == 1, "held lock (even if old): rollup exits, inbox untouched")
+    os.close(fd)
+    rollup()
+    check(inbox_count() == 0, "stale unheld lock is broken and the inbox processed")
+    open(lockp, "w").write("x")
+    log("lock test lesson two " + NONCE)
+    rollup()
+    check(inbox_count() == 1, "fresh lock (<60s): rollup exits, lesson waits for the next turn")
+    os.remove(lockp)
+    rollup()
+    check(inbox_count() == 0 and not os.path.exists(lockp), "lock released after a normal run")
+
+    batch = ["concurrency lesson %d %s" % (i, NONCE) for i in range(6)]
+    for b in batch:
+        log(b, role="smoke-conc-%d" % (batch.index(b) % 2))
+    cmd = ["py", os.path.join(SCRIPTS, "rollup-runlog.py")]
+    procs = [subprocess.Popen(cmd, stdin=subprocess.PIPE, env=env_nocpd, cwd=CWD) for _ in range(2)]
+    for p in procs:
+        p.communicate(b"{}")
+    rollup()
+    txt = open(lessons, encoding="utf-8-sig").read()
+    counts = [txt.count(b) for b in batch]
+    check(counts == [1] * 6 and inbox_count() == 0, "two concurrent rollups: every lesson exactly once (%s)" % counts)
+
+    sp = os.path.join(tm, "projects", "smoke-proj", "knowledge")
+    os.makedirs(sp)
+    curated = "# Board -- smoke-proj\n\n## Facts\n- curated fact one\n"
+    open(os.path.join(sp, "KNOWLEDGE_BOARD.md"), "w", encoding="utf-8").write(curated)
+    log("divider fallback lesson " + NONCE, project="smoke-proj", domain="smoke")
+    rollup()
+    bt = open(os.path.join(sp, "KNOWLEDGE_BOARD.md"), encoding="utf-8").read()
+    check(bt.startswith(curated.rstrip("\n")) and bt.find("=== CANDIDATES ===") < bt.find("divider fallback lesson")
+          and bt.find("=== CANDIDATES ===") > len(curated) - 2,
+          "board with no divider/marker: divider added at EOF, block below it, curated part untouched")
+
+    tg = lambda *a: subprocess.run(["git", "-C", tm] + list(a), capture_output=True, text=True)
+    tg("init", "-q", "-b", "main")
+    tg("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+    tg("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+    dstate = os.path.join(tm, "state", ".daily-commit")
+    if os.path.exists(dstate):
+        os.remove(dstate)
+    log("daily commit lesson " + NONCE)
+    env_git = dict(env_nocpd, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    run("rollup-runlog.py", {"cwd": CWD}, env_git)
+    log("daily commit lesson again " + NONCE)
+    run("rollup-runlog.py", {"cwd": CWD}, env_git)
+    msgs = tg("log", "--format=%s").stdout.splitlines()
+    check(sum("daily memory snapshot" in m for m in msgs) == 1, "daily commit made once per day (%s)" % msgs[:3])
+    check(heads_before == live_heads(), "live team-memory / agents / agent-memory git HEADs unchanged")
 
     # --- SubagentStart: role memory loader against a COPY of agent-memory
     am = os.path.join(scratch, "agent-memory")
