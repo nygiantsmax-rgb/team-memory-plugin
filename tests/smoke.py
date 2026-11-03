@@ -572,12 +572,20 @@ def main():
     check("Not loaded" not in t, "within-budget role: no Not loaded footer")
     rc, out, secs = run("subagent-memory.py", sa("plugin-x:handoff-documenter"), env_am)
     check(UNI in ctx(json.loads(out)) if out.strip() else False, "plugin-prefixed agent_type resolves to the role")
-    rc, out, secs = run("subagent-memory.py", sa("domain-reviewer"), env_am)
-    obj = contract("subagent-memory.py[domain-reviewer over-budget]", rc, out, secs)
+    # synthetic over-budget role (live roles were trimmed under 9k, so they can no longer serve
+    # as the over-budget fixture without making this check vacuous)
+    big = os.path.join(am, "smoke-big")
+    os.makedirs(big)
+    open(os.path.join(big, "MEMORY.md"), "w", encoding="utf-8").write("# MEMORY index - smoke-big\n\n- index line\n")
+    for n in range(5):
+        open(os.path.join(big, "pattern_%d.md" % n), "w", encoding="utf-8").write(
+            "".join("## Section %d.%d\n- rule %d.%d %s\n\n" % (n, s, n, s, "w" * 300) for s in range(8)))
+    rc, out, secs = run("subagent-memory.py", sa("smoke-big"), env_am)
+    obj = contract("subagent-memory.py[smoke-big over-budget]", rc, out, secs)
     t = ctx(obj)
     check("[Not loaded - read on demand in" in t, "over-budget role: Not loaded footer present")
     check(len(t) < FIELD_CAP, "over-budget role: output %d < %d" % (len(t), FIELD_CAP))
-    dr = os.path.join(am, "domain-reviewer")
+    dr = big
     src = "\n".join(open(os.path.join(dr, n), encoding="utf-8-sig").read() for n in os.listdir(dr) if n.endswith(".md"))
     blocks = [b.split("\n", 1)[1] for b in t.split("\n\n### ")[1:] if "\n" in b]
     check(len(blocks) >= 2, "over-budget role: several files loaded (%d)" % len(blocks))
@@ -596,10 +604,14 @@ def main():
         if role == "workflow-subagent":
             check(secs < 0.5, "no-folder path (workflow-subagent) < 0.5s (took %.2fs)" % secs)
     lg = open(os.path.join(tm, "state", "subagent-memory.log"), encoding="utf-8").read().splitlines()
-    check(len(lg) == 8 and "role=domain-reviewer" in "\n".join(lg) and "dropped=-" in lg[0],
+    check(len(lg) == 8 and "role=smoke-big" in "\n".join(lg) and "dropped=-" in lg[0],
           "one log line per spawn with role/chars/dropped (%d lines)" % len(lg))
-    check(any("role=domain-reviewer" in l and "dropped=-" not in l for l in lg),
+    check(any("role=smoke-big" in l and "dropped=-" not in l for l in lg),
           "log names dropped files for the over-budget role")
+    for role in ("domain-reviewer", "qa-verification-engineer", "interface-designer", "oracle-verifier"):
+        rc, out, secs = run("subagent-memory.py", sa(role), env_am)
+        check("[Not loaded" not in (ctx(json.loads(out)) if out.strip() else "x[Not loaded"),
+              "trimmed role %s loads whole (no Not loaded footer)" % role)
 
     # --- live untouched
     am_after = am_snapshot()
