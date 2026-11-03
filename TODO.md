@@ -14,8 +14,9 @@
 - [x] Commit + push (dc74325); deploy to bin (team-memory snapshot 29c506f)
 - [x] retag-phantoms on live: 682 tagged, 284 real; backups *.pre-retag-*
 - [x] Lesson logged (Claude-setup inbox)
-- [ ] USER REVIEW: curator head proposal (6,769 chars, 31 kept / 2 merged / 6 moved / 0 deleted)
-- [ ] Apply approved head; commit team-memory; confirm next session banner <= 8000, no preview
+- [x] USER REVIEW: curator head proposal approved with 4 edits
+- [x] Apply head (6,691 chars, py-measured); 6 promoted tail copies removed; moves written;
+      domains/windows-python.md created; team-memory commit 1aa46f2; banner 6691/6691, no OVER BUDGET
 
 ## Step 2: SubagentStart role memory + canary
 - [ ] subagent-memory.py, canary, housekeeping, read-line removal (9 roles)
