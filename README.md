@@ -44,6 +44,20 @@ lesson blocks. Those duplicates push real lessons out of the 20-block tail. The 
 Revert: `powershell -File tools\revert-to-settings-hooks.ps1`. It disables the plugin, restores the
 newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` scripts.
 
+## Budgets and phantoms
+
+- Hook output over 10,000 chars is replaced by a 2KB preview, so every injector has a budget:
+  doctrine 8,000 chars, board 6,000 for now (5,000 from step 3). Over budget, the first line
+  says so (`DOCTRINE OVER BUDGET (n/8000)`), and whole sections are dropped from the bottom
+  and listed as `Not loaded (read the file): ...`. Nothing is cut mid-text (`_paths.trim_sections`).
+  The startup banner shows the injected chars per block.
+- Claude Code 2.1.x fires SubagentStop for things that are not agents (#87689, #87065, #88995).
+  `_paths.is_phantom` (agent_type empty AND no own transcript) catches them, and they get a
+  compact `kind: phantom` row and nothing else. The scorecard excludes them and reports their
+  share. `tools/retag-phantoms.py` cleans up the history (by rule, with a backup).
+- Pre-cutover deploy: `powershell -File tools\deploy-to-bin.ps1` (compile gate, team-memory
+  snapshot commit, copy, hash check). Gate before every push: `py tests\smoke.py <scratch>`.
+
 ## Config (in the data root, not here)
 
 `config/monitor-config.json` (`llm_judge`, `sample_rate`, `judge_model`), `config/consolidate-config.json`

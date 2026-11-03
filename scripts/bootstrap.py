@@ -97,10 +97,12 @@ def main():
         except Exception:
             pass
     if made:
-        print("[team-memory bootstrap] created/refreshed: " + ", ".join(made))
+        import json
+        print(json.dumps({"systemMessage": "[team-memory bootstrap] created/refreshed: " + ", ".join(made)}))
 
 
 if __name__ == "__main__":
+    _paths.utf8_stdio()
     try:
         main()
     except Exception:

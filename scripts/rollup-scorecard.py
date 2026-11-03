@@ -80,6 +80,15 @@ def read_runs(base):
     return records, unreadable
 
 
+def is_phantom_row(row):
+    """A phantom SubagentStop row: tagged kind=phantom, or (legacy, pre-retag) a row whose
+    transcript is not its own agent-<agent_id>.jsonl (scored from a neighbour's file)."""
+    if row.get("kind") == "phantom":
+        return True
+    t, aid = row.get("transcript"), row.get("agent_id")
+    return bool(t and aid and t != "agent-%s.jsonl" % aid)
+
+
 def group_by_role(records):
     groups = defaultdict(list)
     for row in records:
@@ -123,6 +132,15 @@ def build(records, unreadable):
     lines.append("Counts are aggregated, never estimated. An absent field reports as n/a.")
     lines.append("")
 
+    phantoms = sum(1 for r in records if is_phantom_row(r))
+    seen_total = len(records)
+    records = [r for r in records if not is_phantom_row(r)]
+    if phantoms:
+        lines.append("Phantom SubagentStop events excluded: %d of %d rows (%s%%). These are harness "
+                     "events with no agent and no transcript of their own (Claude Code #87689/#88995)."
+                     % (phantoms, seen_total, fmt(rate(phantoms, seen_total))))
+        lines.append("")
+
     if not records:
         lines.append("No scored runs yet. runs.jsonl appears once a subagent has stopped with the")
         lines.append("SubagentStop hook wired.")
@@ -135,7 +153,7 @@ def build(records, unreadable):
 
     lines.append("## Totals")
     lines.append("")
-    lines.append("- scored runs: %d" % len(records))
+    lines.append("- scored runs (real only): %d" % len(records))
     lines.append("- runs with a deterministic flag: %d (%s%%)"
                  % (total_flagged, fmt(rate(total_flagged, len(records)))))
     lines.append("- runs missing a self-report: %d (%s%%)"
@@ -251,7 +269,16 @@ def _selftest():
     check(unreadable == 1, "counted the malformed line, got %d" % unreadable)
 
     text = build(records, unreadable)
-    check("scored runs: 3" in text, "total run count present")
+    check("scored runs (real only): 3" in text, "total run count present")
+    with_phantoms = records + [
+        {"kind": "phantom", "agent_id": "p1"},
+        {"agent_id": "p2", "agent_type": "(unknown)", "transcript": "agent-OTHER.jsonl",
+         "out_tokens": 999},
+    ]
+    ptext = build(with_phantoms, 0)
+    check("scored runs (real only): 3" in ptext, "phantom rows excluded from run count")
+    check("excluded: 2 of 5 rows" in ptext, "phantom share reported on its own line")
+    check("(unknown)" not in ptext.split("## Per role")[1], "no (unknown) role row from phantoms")
     check("| alpha | 2 |" in text, "alpha grouped with 2 runs")
     check("generic_spawn: 2" in text, "flag histogram counts across roles")
     check("unreadable lines or files skipped: 1" in text, "unreadable surfaced, not hidden")
@@ -272,8 +299,10 @@ def main():
     except Exception:
         pass
     try:
-        base = _paths.BASE if hasattr(_paths, "BASE") else os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__)))
+        # Data root from _paths (honours TEAM_MEMORY_DIR). NOT the script's grandparent: inside
+        # the plugin that is the plugin repo, where the write guard refuses and the scorecard
+        # silently stops updating.
+        base = _paths.ROOT
         records, unreadable = read_runs(base)
         write_scorecard(base, build(records, unreadable))
     except Exception:
@@ -282,6 +311,7 @@ def main():
 
 
 if __name__ == "__main__":
+    _paths.utf8_stdio()
     if "--self-test" in sys.argv:
         sys.exit(0 if _selftest() else 1)
     sys.exit(main())

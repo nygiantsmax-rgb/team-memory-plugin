@@ -36,7 +36,14 @@ def slugify_cwd(cwd):
     return re.sub(r"[^A-Za-z0-9]", "-", cwd or "")
 
 
-def locate_transcript(agent_id, session_id, cwd):
+def locate_transcript(agent_id, session_id, cwd, payload=None):
+    """THIS agent's own transcript, or None. Never another agent's: the old 'last resort'
+    (newest agent-*.jsonl in the session) scored phantom events with a neighbour's metrics and
+    made ~71% of SCORECARD.md copied rows."""
+    if payload:
+        own = _paths.own_transcript(payload)
+        if own:
+            return own
     if not agent_id:
         return None
     slug = slugify_cwd(cwd)
@@ -52,13 +59,7 @@ def locate_transcript(agent_id, session_id, cwd):
         for hit in _glob.glob(pat, recursive=True):
             if os.path.isfile(hit):
                 return hit
-    # last resort: newest agent-*.jsonl under the session dir
-    if slug and session_id:
-        sess = os.path.join(PROJECTS, slug, session_id, "subagents")
-        hits = _glob.glob(os.path.join(sess, "**", "agent-*.jsonl"), recursive=True)
-        if hits:
-            return max(hits, key=os.path.getmtime)
-    return None
+    return None  # last resort REMOVED: never score another agent's transcript
 
 
 def parse_transcript(path):
@@ -329,11 +330,26 @@ def main():
         payload = {}
 
     agent_id = payload.get("agent_id") or payload.get("agentId")
-    agent_type = payload.get("agent_type") or payload.get("agentType") or "(unknown)"
     session_id = payload.get("session_id") or payload.get("sessionId")
     cwd = payload.get("cwd") or os.getcwd()
+    project = os.path.basename(cwd.rstrip("\\/")) if cwd else ""
 
-    path = locate_transcript(agent_id, session_id, cwd)
+    # Phantom first and cheap: no glob, no parse, no judge, no counter. Its
+    # last_assistant_message is never read (it can carry text the user never typed, #88995).
+    if _paths.is_phantom(payload):
+        try:
+            runs = _paths.assert_in_claude(
+                os.path.join(_paths.project_dir(project, make=True), "runs.jsonl"))
+            with open(runs, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"kind": "phantom", "agent_id": agent_id,
+                                    "ts": datetime.now().isoformat(timespec="seconds"),
+                                    "session_id": session_id}) + "\n")
+        except (OSError, ValueError):
+            pass
+        return
+
+    agent_type = payload.get("agent_type") or payload.get("agentType") or "(unknown)"
+    path = locate_transcript(agent_id, session_id, cwd, payload)
     if not path:
         return  # silent no-op: nothing to score
     rows = parse_transcript(path)
@@ -341,7 +357,6 @@ def main():
         return
 
     a = analyze(rows)
-    project = os.path.basename(cwd.rstrip("\\/")) if cwd else ""
     friction, miss = check_selfreport(project, agent_type, bool(a["det_flags"]))
     if miss:
         a["det_flags"].append("selfreport-miss")
@@ -371,6 +386,7 @@ def main():
         "selfreport_miss": miss,
         "judge": judge,
         "tier": tier,
+        "kind": "real",
         "transcript": os.path.basename(path),
     }
     try:
@@ -399,6 +415,7 @@ def main():
 
 
 if __name__ == "__main__":
+    _paths.utf8_stdio()
     try:
         main()
     except Exception:

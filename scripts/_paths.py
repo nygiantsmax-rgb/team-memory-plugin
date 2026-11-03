@@ -17,6 +17,7 @@ system can NEVER write into a project's own repo -- only under ~/.claude.
 """
 import os
 import re
+import sys
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
@@ -66,6 +67,109 @@ def ensure_state_dir():
         os.makedirs(STATE_DIR, exist_ok=True)
     except OSError:
         pass
+
+
+def utf8_stdio():
+    """Every hook calls this first: Windows Python defaults stdout to cp1252, which crashes or
+    garbles lessons containing arrows / em-dashes."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def transcript_slug(cwd):
+    """Claude's own project-dir name for a cwd: every non-alphanumeric char -> '-'."""
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd or "")
+
+
+def own_transcript(payload):
+    """Path of THIS agent's transcript if it exists, else None. Checks only
+    agent_transcript_path and the direct agent-<agent_id>.jsonl path: no glob, so it is cheap
+    enough for the phantom path that fires every ~32s."""
+    p = payload.get("agent_transcript_path") or payload.get("agentTranscriptPath")
+    if p and os.path.isfile(p):
+        return p
+    agent_id = payload.get("agent_id") or payload.get("agentId")
+    session_id = payload.get("session_id") or payload.get("sessionId")
+    cwd = payload.get("cwd") or ""
+    if agent_id and session_id and cwd:
+        p = os.path.join(HARNESS_PROJECTS, transcript_slug(cwd), session_id, "subagents",
+                         "agent-%s.jsonl" % agent_id)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def is_phantom(payload):
+    """Phantom SubagentStop = agent_type empty AND no transcript file of its own.
+    Claude Code 2.1.x fires these for background-agent ticks (#87689), internal forks (#87065)
+    and the Windows desktop app (#88995). A transcript PATH that is merely present does not make
+    the event real. Phantoms never feed memory: no judge, no lesson, no memory file."""
+    agent_type = (payload.get("agent_type") or payload.get("agentType") or "").strip()
+    return not agent_type and own_transcript(payload) is None
+
+
+def trim_sections(text, budget):
+    """Fit text into budget chars WITHOUT cutting mid-text. Returns (kept, dropped_titles,
+    used_fallback). Splits on '\\n## '; a chunk still over budget (or a file with no '## ') falls
+    back to '\\n### ', then to blank lines, then to list items (a line starting '- ', '* ' or
+    'N. ' at column 0, continuation lines kept with their item). Whole chunks are dropped from
+    the bottom; a single item larger than the budget is dropped whole, never cut."""
+    text = (text or "").strip()
+    if len(text) <= budget:
+        return text, [], False
+
+    def split(t, sep):
+        parts = t.split(sep)
+        return [parts[0]] + [sep.lstrip("\n") + p for p in parts[1:]]
+
+    used_fallback = "\n## " not in "\n" + text
+    chunks = split(text, "\n## ") if not used_fallback else [text]
+    refined = []
+    for c in chunks:
+        if len(c) <= budget:
+            refined.append(c)
+            continue
+        used_fallback = True
+        sub = split(c, "\n### ") if "\n### " in c else [c]
+        for s in sub:
+            if len(s) <= budget:
+                refined.append(s)
+                continue
+            for para in re.split(r"\n\s*\n", s):
+                if len(para) <= budget:
+                    refined.append(para)
+                else:
+                    refined.extend(re.split(r"\n(?=(?:[-*]|\d+\.) )", para))
+
+    # Rejoin with the separator the text actually had: list items that were adjacent lines stay
+    # single-newline separated; sections/paragraphs get a blank line.
+    kept, dropped, used, stop, prev = [], [], 0, False, None
+    for c in refined:
+        c = c.strip("\n")
+        if not c:
+            continue
+        sep = "\n" if (prev is not None and (prev + "\n" + c) in text) else "\n\n"
+        add = len(c) + (len(sep) if kept else 0)
+        if not stop and used + add <= budget:
+            kept.append((sep if kept else "") + c)
+            used += add
+            prev = c
+        else:
+            stop = True  # keep order: once something is dropped, drop everything after it
+            title = c.splitlines()[0].strip().lstrip("#").strip()
+            dropped.append(title[:60] + ("..." if len(title) > 60 else ""))
+    return "".join(kept), dropped, used_fallback
+
+
+def not_loaded_line(dropped, limit=12):
+    """'Not loaded (read the file): ...' with at most `limit` titles, so the footer itself can
+    never push an injection over the cap."""
+    shown = dropped[:limit]
+    more = len(dropped) - len(shown)
+    return "Not loaded (read the file): " + "; ".join(shown) + (" (+%d more)" % more if more else "")
 
 
 def assert_in_claude(path):

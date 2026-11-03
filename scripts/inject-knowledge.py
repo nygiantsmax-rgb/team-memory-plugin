@@ -4,8 +4,10 @@
 Per-project knowledge model: each project has its own tree at team-memory/projects/<slug>/knowledge/
 (facts, conventions, findings). This hook injects that tree for the current cwd's project, so the
 session starts knowing the project's specifics -- WITHOUT bleeding one project's knowledge into
-another. Cross-cutting PROCESS doctrine (LESSONS.md) is injected separately by inject-lessons.ps1;
-reusable role craft lives in agent-memory/<role>/ (read by agents at their own startup).
+another. Cross-cutting PROCESS doctrine (LESSONS.md) is injected separately by inject-lessons.py.
+
+Trimming is section-aware (_paths.trim_sections): whole sections are dropped from the bottom and
+listed as "Not loaded", never cut mid-text.
 
 Bulletproof: always exit 0; silent no-op if the project has no knowledge tree yet. utf-8-sig stdin.
 """
@@ -21,17 +23,46 @@ import _paths
 MAX_CHARS = 6000
 
 
+def build(cwd):
+    """Returns (context_text or "", info). info = {slug, chars, injected_chars, dropped, files}."""
+    project = os.path.basename((cwd or "").rstrip("\\/")) or "unknown"
+    slug = _paths.slug(project)
+    kdir = os.path.join(_paths.project_dir(project), "knowledge")
+    files = [f for f in sorted(_glob.glob(os.path.join(kdir, "*.md"))) if not f.endswith("-archive.md")]
+    info = {"slug": slug, "chars": 0, "injected_chars": 0, "dropped": [], "files": len(files)}
+    texts = []
+    for f in files:
+        try:
+            with open(f, encoding="utf-8-sig") as fh:
+                texts.append(fh.read().strip())
+        except OSError:
+            continue
+    full = "\n\n".join(t for t in texts if t)
+    info["chars"] = len(full)
+    if not full:
+        return "", info
+    kept, dropped, fallback = _paths.trim_sections(full, MAX_CHARS)
+    info["dropped"] = dropped
+    info["injected_chars"] = len(kept)
+    head = "## Project knowledge auto-loaded: %s (~/.claude/team-memory/projects/%s/knowledge/)" % (slug, slug)
+    parts = []
+    if dropped:
+        parts.append("BOARD OVER BUDGET (%d/%d)" % (len(full), MAX_CHARS))
+        if fallback:
+            parts.append("NO ## SECTIONS IN %s board - trimmed at paragraph boundaries" % slug)
+    parts += [head, kept]
+    if dropped:
+        parts.append(_paths.not_loaded_line(dropped))
+    return "\n".join(parts), info
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
     except Exception:
         payload = {}
     cwd = payload.get("cwd") or os.getcwd()
-    project = os.path.basename(cwd.rstrip("\\/")) or "unknown"
-    kdir = os.path.join(_paths.project_dir(project), "knowledge")
-
-    files = sorted(_glob.glob(os.path.join(kdir, "*.md")))
-    files = [f for f in files if not f.endswith("-archive.md")]
+    text, info = build(cwd)
 
     # ground-truth firing log
     try:
@@ -40,38 +71,24 @@ def main():
             lg.write("%s source=%s cwd=%s -> %s\n" % (
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 payload.get("source", "?"), cwd,
-                _paths.slug(project) if files else "(no knowledge tree)"))
+                "%s (%d/%d chars)" % (info["slug"], info["injected_chars"], info["chars"])
+                if info["files"] else "(no knowledge tree)"))
     except OSError:
         pass
 
-    if not files:
-        return
-    parts, total = [], 0
-    for f in files:
-        try:
-            text = open(f, encoding="utf-8-sig").read().strip()
-        except OSError:
-            continue
-        if total + len(text) > MAX_CHARS:
-            text = text[:max(0, MAX_CHARS - total)] + "\n[... truncated -- read the file for the rest]"
-        parts.append(text)
-        total += len(text)
-        if total >= MAX_CHARS:
-            break
-    if not parts:
+    if not text:
         return
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": ("## Project knowledge auto-loaded: %s "
-                                  "(~/.claude/team-memory/projects/%s/knowledge/)\n%s"
-                                  % (_paths.slug(project), _paths.slug(project), "\n\n".join(parts))),
+            "additionalContext": text,
         },
         "suppressOutput": True,
     }))
 
 
 if __name__ == "__main__":
+    _paths.utf8_stdio()
     try:
         main()
     except Exception:

@@ -52,4 +52,5 @@ def main():
 
 
 if __name__ == '__main__':
+    _paths.utf8_stdio()
     main()

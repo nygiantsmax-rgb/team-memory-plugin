@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """hook-status.py -- SessionStart hook: show which team-memory hooks are live this session.
 
-Prints a concise status banner via systemMessage (user-visible at session start, before the
-first message) AND additionalContext (so the model can restate it in its first reply as a
-backstop if the UI doesn't render systemMessage). ASCII-only. Bulletproof: always exit 0.
+Prints a concise status banner via systemMessage (user-visible at session start) AND
+additionalContext (so the model can restate it). Shows the SessionStart source
+(startup/resume/compact) and the char count of every injected block, so an over-budget or
+truncated injection is visible instead of silent. ASCII-only. Always exit 0.
+
+Wiring check: run from the plugin (a sibling hooks/hooks.json exists) a hook is OK when the
+plugin wires it, DOUBLE when settings.json wires it too. Run from team-memory/bin (pre-plugin)
+a hook is OK when settings.json wires it.
 """
+import importlib.util
 import json
 import os
 import sys
@@ -14,90 +20,126 @@ import _paths
 
 SETTINGS = os.path.join(_paths.CLAUDE, "settings.json")
 BIN = os.path.dirname(os.path.abspath(__file__))
-# plugin layout: <plugin>/scripts/ (this dir) and <plugin>/hooks/hooks.json
 PLUGIN_HOOKS = os.path.join(os.path.dirname(BIN), "hooks", "hooks.json")
+FROM_PLUGIN = os.path.isfile(PLUGIN_HOOKS)
 
-# expected team-memory hooks: (event, script-basename, label)
+# expected team-memory hooks: (event, script stem, label). Stem matches .py or .ps1.
 EXPECTED = [
-    ("SessionStart", "consolidate-memory.py", "consolidate"),
-    ("SessionStart", "inject-lessons.ps1", "inject-lessons"),
-    ("SessionStart", "inject-knowledge.py", "inject-knowledge"),
-    ("SubagentStop", "score-subagent.py", "monitor"),
-    ("Stop", "rollup-runlog.ps1", "rollup-runlog"),
-    ("Stop", "rollup-scorecard.py", "rollup-scorecard"),
+    ("SessionStart", "consolidate-memory", "consolidate"),
+    ("SessionStart", "inject-lessons", "inject-lessons"),
+    ("SessionStart", "inject-knowledge", "inject-knowledge"),
+    ("SubagentStop", "score-subagent", "monitor"),
+    ("Stop", "rollup-runlog", "rollup-runlog"),
+    ("Stop", "rollup-scorecard", "rollup-scorecard"),
 ]
 
 
-def wired_commands(settings, event):
+def _load(name):
+    try:
+        with open(name, encoding="utf-8-sig") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def wired_commands(cfg, event):
     out = []
     try:
-        for entry in settings.get("hooks", {}).get(event, []):
+        for entry in cfg.get("hooks", {}).get(event, []):
             for h in entry.get("hooks", []):
-                cmd = h.get("command", "")
-                if cmd:
-                    out.append(cmd)
+                if h.get("command"):
+                    out.append(h["command"])
     except Exception:
         pass
     return out
 
 
-def status_of(settings, plugin, event, script):
-    """OK = wired by the plugin and present. DOUBLE = ALSO wired in settings.json: hooks on one
-    event run in parallel, so two rollups can both read an inbox file before either moves it
-    (duplicate lesson blocks that evict real ones from the capped tail). settings = legacy wiring
-    only (plugin hooks.json does not list it)."""
-    in_plugin = any(script in c for c in wired_commands(plugin, event))
-    in_settings = any(script in c for c in wired_commands(settings, event))
-    exists = os.path.isfile(os.path.join(BIN, script))
-    if in_plugin and in_settings:
-        return "DOUBLE"
-    if in_plugin:
+def _wired(cfg, event, stem):
+    return any((stem + ".py") in c or (stem + ".ps1") in c for c in wired_commands(cfg, event))
+
+
+def status_of(settings, plugin, event, stem):
+    """OK / DOUBLE (plugin + settings: parallel rollups duplicate lessons) / settings (legacy
+    wiring while running from the plugin) / no-file / unwired."""
+    in_plugin = _wired(plugin, event, stem)
+    in_settings = _wired(settings, event, stem)
+    exists = any(os.path.isfile(os.path.join(BIN, stem + ext)) for ext in (".py", ".ps1"))
+    if FROM_PLUGIN:
+        if in_plugin and in_settings:
+            return "DOUBLE"
+        if in_plugin:
+            return "OK" if exists else "no-file"
+        return "settings" if in_settings else "unwired"
+    if in_settings:
         return "OK" if exists else "no-file"
-    return "settings" if in_settings else "unwired"
+    return "unwired"
+
+
+def _module(fname):
+    spec = importlib.util.spec_from_file_location(fname.replace("-", "_")[:-3],
+                                                  os.path.join(BIN, fname))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def budgets(cwd):
+    """Char counts of the injected blocks, computed by the injectors' own build() functions."""
+    out = []
+    try:
+        _t, li = _module("inject-lessons.py").build()
+        tag = " OVER BUDGET" if li["over"] else ""
+        out.append("doctrine %d/%d chars%s" % (li["injected_chars"], li["head_chars"], tag)
+                   if li["head_chars"] else "doctrine: none")
+    except Exception:
+        out.append("doctrine: n/a")
+    try:
+        _t, ki = _module("inject-knowledge.py").build(cwd)
+        if ki["files"]:
+            tag = " TRIMMED (%d sections not loaded)" % len(ki["dropped"]) if ki["dropped"] else ""
+            out.append("board %d/%d chars%s" % (ki["injected_chars"], ki["chars"], tag))
+        else:
+            out.append("board: none")
+    except Exception:
+        out.append("board: n/a")
+    return "   ".join(out)
 
 
 def flag(path, key):
-    try:
-        return bool(json.load(open(path, encoding="utf-8-sig")).get(key))
-    except (OSError, ValueError):
-        return False
+    return bool(_load(path).get(key))
 
 
 def main():
-    try:
-        settings = json.load(open(SETTINGS, encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        settings = {}
-    try:
-        plugin = json.load(open(PLUGIN_HOOKS, encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        plugin = {}
+    settings = _load(SETTINGS)
+    plugin = _load(PLUGIN_HOOKS) if FROM_PLUGIN else {}
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
     except Exception:
         payload = {}
     cwd = payload.get("cwd") or os.getcwd()
+    source = payload.get("source") or "?"
     slug = _paths.slug(os.path.basename(cwd.rstrip("\\/")) or "unknown")
 
-    st = {label: status_of(settings, plugin, ev, scr) for ev, scr, label in EXPECTED}
+    st = {label: status_of(settings, plugin, ev, stem) for ev, stem, label in EXPECTED}
     judge = "on" if flag(_paths.config("monitor-config.json"), "llm_judge") else "off"
     dream = "on" if flag(_paths.config("consolidate-config.json"), "llm_consolidate") else "off"
 
     lines = [
-        "Team-memory system -- hooks live this session:",
+        "Team-memory system -- hooks live this session (source: %s):" % source,
+        "  (%s, scripts at %s)" % ("team-memory plugin" if FROM_PLUGIN else "settings.json wiring", BIN),
         "  READ     inject-lessons [%s]  inject-knowledge [%s]  consolidate [%s]" % (
             st["inject-lessons"], st["inject-knowledge"], st["consolidate"]),
         "  MONITOR  score-subagent [%s]   (LLM judge: %s)" % (st["monitor"], judge),
         "  WRITE    rollup-runlog [%s]    rollup-scorecard [%s]   (dream: %s)" % (
             st["rollup-runlog"], st["rollup-scorecard"], dream),
+        "  INJECTED %s" % budgets(cwd),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
     doubled = sorted(label for label, s in st.items() if s == "DOUBLE")
     if doubled:
         lines.append("  WARNING  wired TWICE (plugin + settings.json): %s -- remove the settings.json "
                      "entries or run the plugin's revert script" % ", ".join(doubled))
-    lines.insert(1, "  (team-memory plugin, scripts at %s)" % BIN)
-    banner = "\n".join(lines)
+    banner = "\n".join(lines).encode("ascii", "replace").decode("ascii")
 
     print(json.dumps({
         "systemMessage": banner,
@@ -109,6 +151,7 @@ def main():
 
 
 if __name__ == "__main__":
+    _paths.utf8_stdio()
     try:
         main()
     except Exception:
