@@ -1,37 +1,20 @@
-# revert-to-settings-hooks.ps1 -- undo the plugin cutover.
-# Disables the team-memory plugin, then restores the settings.json backup taken at cutover
-# (settings.json.pre-plugin-*, which wires the hooks directly to ~/.claude/team-memory/bin), and
-# restores the CLI scripts that bootstrap.py replaced with shims from bin\pre-plugin\.
-# -ClaudeDir / -SkipPluginCommand exist so the script can be tested on a COPY. ASCII output.
-param([string]$Backup = '', [string]$ClaudeDir = '', [switch]$SkipPluginCommand)
+# revert-to-settings-hooks.ps1 -- rollback for "the PLUGIN fails to load" (not for a bad deploy).
+#
+# Wires settings.json hooks directly to the LIVE clone's scripts
+# (~/.claude/team-memory-plugin-live\scripts, the currently deployed code) and disables the plugin
+# in the same write, so sessions keep their memory hooks without the plugin loader.
+# Never points at team-memory\bin (deleted 2026-11-03) or at the DEV clone.
+# For a bad DEPLOY use instead:  git -C <live> checkout <previous deploy-YYYYMMDD-N tag>  + canary.
+#
+# Undo this revert: restore the settings.json.pre-revert-* backup it prints (or set the plugin's
+# enabledPlugins entry back to true and delete the "hooks" key), then start a new session.
+# -ClaudeDir / -Live exist so the script can be tested on a COPY. ASCII output.
+param([string]$ClaudeDir = '', [string]$Live = '')
 $ErrorActionPreference = 'Stop'
-$claude = if ($ClaudeDir) { $ClaudeDir } else { Join-Path $env:USERPROFILE '.claude' }
-$settings = Join-Path $claude 'settings.json'
-if (-not $Backup) {
-    $Backup = Get-ChildItem -LiteralPath $claude -Filter 'settings.json.pre-plugin-*' |
-              Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
-}
-if (-not $Backup -or -not (Test-Path -LiteralPath $Backup)) { Write-Output "FAIL no settings.json.pre-plugin-* backup found in $claude"; exit 1 }
-$null = Get-Content -LiteralPath $Backup -Raw | ConvertFrom-Json   # refuse to restore an invalid backup
-
-if (-not $SkipPluginCommand) {
-    & claude plugin disable team-memory@team-memory-local
-    Write-Output ("plugin disable exit code: {0}" -f $LASTEXITCODE)
-}
-
-Copy-Item -LiteralPath $settings -Destination ($settings + '.reverted-from-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-Copy-Item -LiteralPath $Backup -Destination $settings -Force
-$j = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json   # throws if invalid
-$n = 0; foreach ($ev in $j.hooks.PSObject.Properties) { foreach ($e in $ev.Value) { $n += @($e.hooks).Count } }
-Write-Output "OK settings.json restored from $Backup (JSON valid, $n hook commands wired)"
-
-$bin = Join-Path $claude 'team-memory\bin'
-$pre = Join-Path $bin 'pre-plugin'
-if (Test-Path -LiteralPath $pre) {
-    Get-ChildItem -LiteralPath $pre -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $bin $_.Name) -Force
-        Write-Output ("OK restored bin\{0}" -f $_.Name)
-    }
-}
-Write-Output "Start a new session for the change to take effect."
+$args2 = @()
+if ($ClaudeDir) { $args2 += @('--claude-dir', $ClaudeDir) }
+if ($Live)      { $args2 += @('--live', $Live) }
+& py (Join-Path $PSScriptRoot 'wire_settings_hooks.py') @args2
+if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL revert refused; settings.json unchanged'; exit 1 }
+Write-Output 'Start a new session for the change to take effect.'
 exit 0

@@ -18,10 +18,24 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
 
-SETTINGS = os.path.join(_paths.CLAUDE, "settings.json")
+SETTINGS = os.environ.get("TEAM_MEMORY_SETTINGS") or os.path.join(_paths.CLAUDE, "settings.json")
 BIN = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_HOOKS = os.path.join(os.path.dirname(BIN), "hooks", "hooks.json")
-FROM_PLUGIN = os.path.isfile(PLUGIN_HOOKS)
+PLUGIN_ID = "team-memory@team-memory-local"
+
+
+def _plugin_enabled():
+    try:
+        with open(SETTINGS, encoding="utf-8-sig") as fh:
+            return json.load(fh).get("enabledPlugins", {}).get(PLUGIN_ID) is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+# Plugin mode = this script sits in a plugin checkout AND the plugin is enabled. After
+# revert-to-settings-hooks.ps1 the same LIVE scripts run via settings.json with the plugin
+# disabled; that is settings mode, not DOUBLE.
+FROM_PLUGIN = os.path.isfile(PLUGIN_HOOKS) and _plugin_enabled()
 
 # expected team-memory hooks: (event, script stem, label). Stem matches .py or .ps1.
 EXPECTED = [
@@ -156,7 +170,8 @@ def main():
 
     lines = [
         "Team-memory system -- hooks live this session (source: %s):" % source,
-        "  (%s, scripts at %s)" % ("team-memory plugin" if FROM_PLUGIN else "settings.json wiring", BIN),
+        "  (%s, scripts at %s)" % ("team-memory plugin" if FROM_PLUGIN else
+                                   "settings.json wiring (plugin disabled or absent)", BIN),
         "  READ     inject-lessons [%s]  inject-knowledge [%s]  consolidate [%s]" % (
             st["inject-lessons"], st["inject-knowledge"], st["consolidate"]),
         "  MONITOR  subagent-memory [%s]  subagent-doctrine [%s]  score-subagent [%s]   (LLM judge: %s)" % (

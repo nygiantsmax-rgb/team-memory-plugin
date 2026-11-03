@@ -576,6 +576,49 @@ def main():
     check("go to projects/_unscoped/" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
           "banner warns that an unscoped session's rows go to _unscoped")
 
+    # --- item 4: revert wires settings.json to LIVE scripts (on a COPY of the real settings.json)
+    live_clone = os.path.join(os.path.expanduser("~"), ".claude", "team-memory-plugin-live")
+    cdir = os.path.join(scratch, "claude-copy")
+    os.makedirs(cdir)
+    real_settings = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+    shutil.copyfile(real_settings, os.path.join(cdir, "settings.json"))
+    orig = json.load(open(real_settings, encoding="utf-8-sig"))
+    wire = os.path.join(REPO, "tools", "wire_settings_hooks.py")
+    p = subprocess.run(["py", wire, "--claude-dir", cdir, "--live", live_clone], capture_output=True, text=True)
+    s2 = json.load(open(os.path.join(cdir, "settings.json"), encoding="utf-8-sig"))
+    cmds = [h["command"] for es in s2.get("hooks", {}).values() for e in es for h in e["hooks"]]
+    plugin_cmds = [h for es in json.load(open(os.path.join(live_clone, "hooks", "hooks.json"))).get("hooks", {}).values()
+                   for e in es for h in e["hooks"]]
+    check(p.returncode == 0 and len(cmds) == len(plugin_cmds) and len(cmds) >= 9,
+          "revert wires every plugin hook into the settings copy (%d commands)" % len(cmds))
+    check(all((live_clone + "\\scripts\\").lower() in c.lower() for c in cmds), "every hook command points at LIVE\\scripts")
+    check(not any("\\team-memory\\bin\\" in c.lower() or "\\dev\\team-memory-plugin" in c.lower() for c in cmds),
+          "no hook command points at team-memory\\bin or the DEV clone")
+    check(s2.get("enabledPlugins", {}).get("team-memory@team-memory-local") is False, "revert disables the plugin in the same write")
+    check(all(s2.get(k) == orig.get(k) for k in orig if k not in ("hooks", "enabledPlugins")),
+          "revert keeps every other settings key unchanged")
+    check(any(n.startswith("settings.json.pre-revert-") for n in os.listdir(cdir)), "revert backs up settings.json first")
+    fake = os.path.join(scratch, "dev", "team-memory-plugin")
+    shutil.copytree(live_clone, fake, ignore=shutil.ignore_patterns(".git"))
+    before_bytes = open(os.path.join(cdir, "settings.json"), "rb").read()
+    p2 = subprocess.run(["py", wire, "--claude-dir", cdir, "--live", fake], capture_output=True, text=True)
+    check(p2.returncode == 1 and open(os.path.join(cdir, "settings.json"), "rb").read() == before_bytes,
+          "revert refuses a DEV-like source and leaves settings.json unchanged")
+    # banner mode: reverted copy (plugin disabled + settings hooks) = settings mode, OK, not DOUBLE
+    for label, sfile, want in (("reverted", os.path.join(cdir, "settings.json"), "settings.json wiring"),
+                               ("plugin", real_settings, "team-memory plugin")):
+        rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, dict(env_nocpd, TEAM_MEMORY_SETTINGS=sfile))
+        m = json.loads(out).get("systemMessage", "") if out.strip() else ""
+        check(want in m and "DOUBLE" not in m and "[OK]" in m and "unwired" not in m,
+              "banner in %s mode: all OK, no DOUBLE" % label)
+    both = dict(s2)
+    both["enabledPlugins"] = dict(s2.get("enabledPlugins", {}), **{"team-memory@team-memory-local": True})
+    bpath = os.path.join(cdir, "settings-both.json")
+    json.dump(both, open(bpath, "w", encoding="utf-8"), indent=2)
+    rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, dict(env_nocpd, TEAM_MEMORY_SETTINGS=bpath))
+    check("DOUBLE" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
+          "banner still flags DOUBLE when the plugin is enabled AND settings hooks are wired")
+
     # --- SubagentStart doctrine: named custom roles only
     roles_dir = os.path.join(scratch, "agents-defs")
     os.makedirs(roles_dir)

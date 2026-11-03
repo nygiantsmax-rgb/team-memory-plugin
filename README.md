@@ -54,8 +54,16 @@ marketplace on LIVE, an uncommitted edit in DEV did not reach a new session.
 3. From DEV: `powershell -File tools\deploy-plugin.ps1`. It refuses on a dirty DEV, an un-bumped
    version or a failing smoke run. It then pushes, fast-forwards LIVE to that commit (refusing if
    LIVE was edited or diverged), runs `claude plugin update`, checks the install record, checks a
-   fresh session runs hooks from LIVE, and runs the canary.
+   fresh session runs hooks from LIVE, runs the canary, and tags the commit `deploy-YYYYMMDD-N`
+   (pushed to GitHub and fetched into LIVE).
 4. New sessions pick the change up; running sessions keep their hooks until restart.
+
+### Two rollbacks, for two different failures
+
+| Failure | Rollback |
+|---|---|
+| **A bad deploy** (hooks load, but the new code misbehaves) | `git -C "$env:USERPROFILE\.claude\team-memory-plugin-live" checkout <previous deploy-YYYYMMDD-N tag>` then `powershell -File "$env:USERPROFILE\.claude\team-memory-plugin-live\tools\canary.ps1"`. deploy-plugin.ps1 prints the previous tag. Then fix forward in DEV and deploy again (the next deploy fast-forwards LIVE off the detached checkout). |
+| **The plugin fails to LOAD** (no banner, hooks silent) | `powershell -File "$env:USERPROFILE\.claude\team-memory-plugin-live\tools\revert-to-settings-hooks.ps1"`: wires `settings.json` hooks directly to LIVE's scripts (the currently deployed code) and disables the plugin in the same write, after a `settings.json.pre-revert-*` backup. It refuses if any command would point at `team-memory\bin` or DEV. Undo it by restoring that backup. |
 
 ## Install / re-point (local marketplace)
 
@@ -69,13 +77,9 @@ To move LIVE: clone it to the new place, `claude plugin marketplace remove team-
 (this also uninstalls the plugin), `add` the new path, `install`, start a session so bootstrap.py
 repoints the bin/ forwarders, check `claude plugin list`, and update `-Live` in deploy-plugin.ps1.
 
-Then **remove the 7 team-memory hook entries from `~/.claude/settings.json`**. Hooks on one event
-run in parallel, so if both copies are wired, two rollups read the same inbox file and write duplicate
-lesson blocks. Those duplicates push real lessons out of the 20-block tail. The startup banner shows
-`DOUBLE` until you remove them.
-
-Revert: `powershell -File tools\revert-to-settings-hooks.ps1`. It disables the plugin, restores the
-newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` scripts.
+`settings.json` must hold **no** team-memory hooks while the plugin is enabled: both sets would fire
+(the banner shows `DOUBLE`). `team-memory\bin` holds only the three CLI forwarders; the hook-script
+copies that used to live there were deleted 2026-11-03.
 
 ## Budgets and phantoms
 

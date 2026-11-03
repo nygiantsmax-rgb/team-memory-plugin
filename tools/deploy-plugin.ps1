@@ -78,6 +78,19 @@ Write-Output "OK fresh session hooks ran from $ran"
 # 7. canary (SubagentStart role memory reaches a spawned subagent)
 Push-Location $env:TEMP
 try { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Live 'tools\canary.ps1') } finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { Fail "canary failed (roll back: git revert, bump, deploy again)" }
+if ($LASTEXITCODE -ne 0) { Fail "canary failed: roll back with  git -C `"$Live`" checkout <previous deploy-* tag>  then run tools\canary.ps1" }
+
+# 8. tag the deploy (deploy-YYYYMMDD-N) so a bad deploy rolls back with one checkout
+& git -C $dev fetch -q --tags origin
+$day = Get-Date -Format 'yyyyMMdd'
+$n = 1 + (@(& git -C $dev tag -l "deploy-$day-*") | ForEach-Object { [int]($_ -replace "^deploy-$day-", '') } | Measure-Object -Maximum).Maximum
+$tag = "deploy-$day-$n"
+$prev = @(& git -C $dev tag -l 'deploy-*' --sort=-creatordate --merged $head) | Where-Object { (& git -C $dev rev-parse "$_^{commit}").Trim() -ne $head } | Select-Object -First 1
+& git -C $dev tag $tag $head
+& git -C $dev push -q origin $tag
+if ($LASTEXITCODE -ne 0) { Fail "deployed, but pushing tag $tag failed (create it by hand: git tag $tag $head; git push origin $tag)" }
+& git -C $Live fetch -q --tags origin
+Write-Output "OK tagged $tag -> $($head.Substring(0,7)) (previous deploy: $prev)"
 Write-Output "OK deployed $ver ($($head.Substring(0,7))) to LIVE. Running sessions keep their hooks until restart."
+Write-Output "   Bad deploy?  git -C `"$Live`" checkout $prev   then   powershell -File `"$Live\tools\canary.ps1`""
 exit 0
