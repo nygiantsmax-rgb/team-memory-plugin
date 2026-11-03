@@ -69,7 +69,7 @@
 - [x] Check 2: bin forwarders (log_lesson, flow-board, set-tiers) point at LIVE
 - [x] Check 3: uncommitted DEV edit (banner DEVTEST) did not reach a new session
 - [x] tools\deploy-plugin.ps1 (replaces deploy.ps1): + LIVE fast-forward, fresh-session ran-from check
-- [ ] Check 4: deploy 2.0.3 moves LIVE forward; hooks from LIVE; canary PASS
+- [x] Check 4: deploy 2.0.3 moved LIVE b2b8bf8 -> b66d3d0; hooks from LIVE; canary PASS
 - [ ] Items 2 (stray project folders) and 3 (off-machine backup) from the user's earlier message: text not received
 
 ## Step 4: plugin cutover
