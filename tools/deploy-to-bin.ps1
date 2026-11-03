@@ -17,15 +17,17 @@ foreach ($f in $pys) {
 }
 Write-Output ("OK py_compile {0} files" -f $pys.Count)
 
-# 2. snapshot commit of team-memory (machinery + data) before touching bin
-& git -C $tm add -A
-& git -C $tm diff --cached --quiet
-if ($LASTEXITCODE -ne 0) {
-    & git -C $tm commit -q -m ("{0} {1}" -f $Message, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
-    if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL team-memory snapshot commit'; exit 1 }
+# 2. team-memory must be CLEAN: a deploy never sweeps pending edits into its own commit.
+#    Rule (2026-11-02): snapshot commits happen BEFORE edits and are never bundled with them, so
+#    commit (or revert) any data edit with its own message first, then deploy.
+$dirty = @(& git -C $tm status --porcelain | Where-Object { $_ -notmatch '__pycache__' })
+if ($dirty.Count -gt 0) {
+    Write-Output ("FAIL team-memory has {0} uncommitted change(s); commit them with their own message first:" -f $dirty.Count)
+    $dirty | Select-Object -First 10 | ForEach-Object { Write-Output "  $_" }
+    exit 1
 }
 $snap = (& git -C $tm rev-parse --short HEAD)
-Write-Output "OK team-memory snapshot at $snap (revert: git -C `"$tm`" checkout $snap -- bin)"
+Write-Output "OK team-memory clean at $snap (pre-deploy state; revert bin: git -C `"$tm`" checkout $snap -- bin)"
 
 # 3. copy + hash check
 $files = Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py', '.ps1' }
@@ -38,5 +40,12 @@ foreach ($f in $files) {
     if ($a -ne $b) { Write-Output "FAIL hash mismatch $($f.Name)"; $bad++ } else { Write-Output ("  deployed {0} {1}" -f $f.Name, $a.Substring(0,8)) }
 }
 if ($bad) { exit 1 }
-Write-Output ("OK deployed {0} files to {1}" -f $files.Count, $bin)
+# 4. the deployed scripts get their OWN commit (code only, nothing else is pending by rule 2)
+& git -C $tm add -- bin
+& git -C $tm diff --cached --quiet
+if ($LASTEXITCODE -ne 0) {
+    & git -C $tm commit -q -m ("deploy: {0} {1}" -f $Message, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+    if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL deploy commit'; exit 1 }
+}
+Write-Output ("OK deployed {0} files to {1}; deploy commit {2}" -f $files.Count, $bin, (& git -C $tm rev-parse --short HEAD))
 exit 0

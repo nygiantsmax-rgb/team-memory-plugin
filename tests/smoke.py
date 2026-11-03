@@ -517,6 +517,12 @@ def main():
     check(len(blocks) >= 2, "over-budget role: several files loaded (%d)" % len(blocks))
     check(all(all(c.strip() in src for c in b.split("[Not loaded")[0].split("\n\n") if c.strip()) for b in blocks),
           "over-budget role: every kept chunk is whole (no mid-text cut)")
+    open(os.path.join(am, "handoff-documenter", "handoff-documenter-archive.md"), "w", encoding="utf-8").write(
+        "# archive\nARCHIVED-ONLY " + NONCE + "\n" + ("z" * 9500) + "\n")
+    rc, out, secs = run("subagent-memory.py", sa("handoff-documenter"), env_am)
+    t = ctx(json.loads(out)) if out.strip() else ""
+    check("ARCHIVED-ONLY" not in t and "Not loaded" not in t and "handoff-documenter-archive.md" not in t,
+          "*-archive.md in a role folder is never injected and never counted as dropped")
     for role in ("Explore", "workflow-subagent", "../etc", ""):
         rc, out, secs = run("subagent-memory.py", sa(role), env_am)
         contract("subagent-memory.py[%s]" % (role or "empty"), rc, out, secs)
@@ -524,7 +530,7 @@ def main():
         if role == "workflow-subagent":
             check(secs < 0.5, "no-folder path (workflow-subagent) < 0.5s (took %.2fs)" % secs)
     lg = open(os.path.join(tm, "state", "subagent-memory.log"), encoding="utf-8").read().splitlines()
-    check(len(lg) == 7 and "role=domain-reviewer" in "\n".join(lg) and "dropped=-" in lg[0],
+    check(len(lg) == 8 and "role=domain-reviewer" in "\n".join(lg) and "dropped=-" in lg[0],
           "one log line per spawn with role/chars/dropped (%d lines)" % len(lg))
     check(any("role=domain-reviewer" in l and "dropped=-" not in l for l in lg),
           "log names dropped files for the over-budget role")

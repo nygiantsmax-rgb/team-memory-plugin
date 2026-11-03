@@ -48,7 +48,9 @@ def build(role):
     info = {"dir": d, "chars": 0, "dropped": [], "files": 0}
     if not os.path.isdir(d):
         return "", info
-    names = sorted(n for n in os.listdir(d) if n.endswith(".md") and n != "MEMORY.md")
+    # *-archive.md is moved-out craft: kept on disk for on-demand reading, never injected
+    names = sorted(n for n in os.listdir(d)
+                   if n.endswith(".md") and n != "MEMORY.md" and not n.endswith("-archive.md"))
     order = (["MEMORY.md"] if os.path.isfile(os.path.join(d, "MEMORY.md")) else []) + names
     info["files"] = len(order)
     parts, used, dropped = [], 0, []

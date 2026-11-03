@@ -121,7 +121,7 @@ def over_budget_roles():
                 continue
             total = 0
             for n in os.listdir(d):
-                if n.endswith(".md"):
+                if n.endswith(".md") and not n.endswith("-archive.md"):  # archives are never injected
                     try:
                         total += len(open(os.path.join(d, n), encoding="utf-8-sig").read())
                     except OSError:
