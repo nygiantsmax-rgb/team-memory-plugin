@@ -32,16 +32,22 @@ copied once to `bin/pre-plugin/` first. The hook scripts in `bin/` are left alon
 ## Status
 
 Installed and live since 2026-11-02 (v2.0.0, `team-memory@team-memory-local`, user scope).
-A local-directory marketplace is read **straight from this folder** (`claude plugin list` shows
-"Read from: <this repo>"): a commit here is a deploy at the next session, and moving or deleting
-this folder disables every hook. Gate every commit with `py tests\smoke.py <scratch>`.
+Location: **`C:\Users\nygia\dev\team-memory-plugin`** (moved out of OneDrive 2026-11-03, so sync
+can never lock or dehydrate a running hook script). A local-directory marketplace is read
+**straight from this folder** (`claude plugin list` shows "Read from: C:\Users\nygia\dev\team-memory-plugin"):
+a commit here is a deploy at the next session, and moving or deleting this folder disables every
+hook. Gate every commit with `py tests\smoke.py <scratch>`.
 
-## Install (local marketplace)
+## Install / re-point (local marketplace)
 
 ```powershell
-claude plugin marketplace add "C:\Users\nygia\OneDrive\Desktop\Projects\team-memory-plugin"
+claude plugin marketplace add "C:\Users\nygia\dev\team-memory-plugin"
 claude plugin install team-memory@team-memory-local
 ```
+
+To move the folder again: clone it to the new place, `claude plugin marketplace remove team-memory-local`
+(this also uninstalls the plugin), `add` the new path, `install`, then start a session so
+bootstrap.py repoints the bin/ forwarders, and check `claude plugin list`.
 
 Then **remove the 7 team-memory hook entries from `~/.claude/settings.json`**. Hooks on one event
 run in parallel, so if both copies are wired, two rollups read the same inbox file and write duplicate
