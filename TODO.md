@@ -1,18 +1,27 @@
-# team-memory plugin -- checklist
+# team-memory -- checklist (plan: ~/.claude/plans/is-this-the-right-synthetic-perlis.md)
 
-- [x] Inventory live system (~/.claude/team-memory/bin, config, settings.json hooks)
-- [x] Scaffold repo, copy machinery only (no .bak, pycache, state, data)
-- [x] plugin.json + marketplace.json + hooks/hooks.json (same 7 hooks, same timeouts)
-- [x] bootstrap.py: seed config defaults if missing; write CLI shims into team-memory/bin
-- [x] hook-status.py: read plugin hooks.json; warn on double-wiring with settings.json
-- [x] inject-lessons.ps1: honor TEAM_MEMORY_DIR
-- [x] skill: how to log a lesson / use the flow board
-- [x] Isolated test (TEAM_MEMORY_DIR copy, LLM off, live mtimes unchanged) -- 31/31 on run 2
-- [x] claude plugin validate -- passed
-- [x] README
-- [x] Commit
-- [ ] ASK: cutover approval + private remote URL
-- [ ] Cutover: backup settings.json, install plugin, remove 7 hooks via Edit, revert script
-- [ ] Verify live: headless claude -p, inject-knowledge.log gains exactly 1 line
-- [ ] Update HANDOFF.md section 3 + domains/memory-system.md store table
-- [ ] git push (confirmed)
+## v1.0.0 plugin packaging
+- [x] Package machinery as plugin, isolated test, validate, push (0a67816)
+
+## Step 1: doctrine budget + scorecard
+- [x] _paths: utf8_stdio, trim_sections (+ list-item fallback), not_loaded_line, is_phantom
+- [x] inject-lessons.py (8000 budget, JSON) + .ps1 UTF-8 wrapper
+- [x] inject-knowledge: trim_sections, no text[:N]
+- [x] hook-status: source + injected chars per block
+- [x] score-subagent: phantom fast path, last-resort removed
+- [x] rollup-scorecard: exclude phantoms + FIX data root
+- [x] tests/smoke.py gate (0 failures); test_isolated (0 failures)
+- [x] Commit + push (dc74325); deploy to bin (team-memory snapshot 29c506f)
+- [x] retag-phantoms on live: 682 tagged, 284 real; backups *.pre-retag-*
+- [x] Lesson logged (Claude-setup inbox)
+- [ ] USER REVIEW: curator head proposal (6,769 chars, 31 kept / 2 merged / 6 moved / 0 deleted)
+- [ ] Apply approved head; commit team-memory; confirm next session banner <= 8000, no preview
+
+## Step 2: SubagentStart role memory + canary
+- [ ] subagent-memory.py, canary, housekeeping, read-line removal (9 roles)
+
+## Step 3: ledger / dedup / lock / boards / resolver
+- [ ] see plan
+
+## Step 4: plugin cutover
+- [ ] see plan
