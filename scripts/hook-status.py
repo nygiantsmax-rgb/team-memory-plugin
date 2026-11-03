@@ -167,8 +167,9 @@ def main():
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
     if slug_missing:
-        lines.append("  WARNING  project '%s' (from %s) has no team-memory folder yet -- a new project, or "
-                     "the resolver picked the wrong root" % (slug, _paths.project_root(cwd)))
+        lines.append("  WARNING  project '%s' (from %s) has no team-memory folder: this session's lessons and "
+                     "runs go to projects/%s/. Real project? log_lesson.py --init-project \"%s\"" % (
+                         slug, _paths.project_root(cwd), _paths.UNSCOPED, _paths.project_name(cwd)))
     try:
         for repo, s in sorted(_module("rollup-runlog.py").daily_status().items()):
             if s["other"]:

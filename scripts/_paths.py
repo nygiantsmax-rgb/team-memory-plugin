@@ -44,13 +44,31 @@ def slug(project):
     return re.sub(r"\s+", "-", (project or "unknown").strip()) or "unknown"
 
 
+UNSCOPED = "_unscoped"
+
+
 def project_dir(project, make=False):
+    """Folder of `project`. make=False: the path, whether or not it exists (for reads/checks).
+    make=True (every WRITER): the existing project folder, with inbox/processed ensured inside it;
+    if projects/<slug>/ does NOT exist, projects/_unscoped/ instead. A hook never creates a project
+    folder: sessions started in the home folder or a temp dir made stray projects (nygia, tmp, Temp).
+    New projects are created deliberately with init_project() (log_lesson.py --init-project NAME)."""
     d = os.path.join(PROJECTS_DIR, slug(project))
     if make:
+        if not os.path.isdir(d):
+            d = os.path.join(PROJECTS_DIR, UNSCOPED)
         try:
             os.makedirs(os.path.join(d, "inbox", "processed"), exist_ok=True)
         except OSError:
             pass
+    return d
+
+
+def init_project(project):
+    """The ONLY way a project folder is created: projects/<slug>/{inbox/processed, knowledge}."""
+    d = assert_in_claude(os.path.join(PROJECTS_DIR, slug(project)))
+    os.makedirs(os.path.join(d, "inbox", "processed"), exist_ok=True)
+    os.makedirs(os.path.join(d, "knowledge"), exist_ok=True)
     return d
 
 

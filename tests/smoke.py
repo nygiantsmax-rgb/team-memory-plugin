@@ -355,10 +355,10 @@ def main():
 
     # --- 3a: banner warns when the resolved project has no folder
     rc, out, secs = run("hook-status.py", {"cwd": nogit, "source": "startup"}, env_nocpd)
-    check("has no team-memory folder yet" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
+    check("has no team-memory folder" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
           "banner warns for a project with no folder")
     rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, env_nocpd)
-    check("has no team-memory folder yet" not in out, "banner silent for a known project")
+    check("has no team-memory folder" not in out, "banner silent for a known project")
 
     # --- 3b: rollup port: ledger seed, dedup, near-dup, lock, concurrency, divider, daily commit
     def log(lesson, project="Volitility Model", role="smoke3b", domain=None):
@@ -531,6 +531,50 @@ def main():
     check(len(ag("log", "--format=%s").stdout.splitlines()) == 1, "agents repo is never auto-committed")
     check("agents-repo: unsaved hand edits (never auto-committed): x.md" in banner(env_ag),
           "banner warns about unsaved hand edits in agents/ by name")
+
+    # --- item 2: hooks never create project folders; unknown projects land in projects/_unscoped
+    pdir = os.path.join(tm, "projects")
+    real_dirs = lambda: {d for d in os.listdir(pdir) if os.path.isdir(os.path.join(pdir, d)) and d != "_unscoped"}
+    before_dirs = real_dirs()
+    home = os.path.expanduser("~")
+    tmpcwd = os.path.join(scratch, "random temp dir")
+    os.makedirs(tmpcwd)
+    for i, wd in enumerate((home, tmpcwd)):
+        trs = os.path.join(scratch, "agent-unscoped-%d.jsonl" % i)
+        shutil.copyfile(tr, trs)
+        pl = {"cwd": wd, "hook_event_name": "SubagentStop", "agent_type": "pipeline-builder",
+              "agent_id": "unscoped-%d" % i, "session_id": "smoke-session", "agent_transcript_path": trs}
+        p = subprocess.run(["py", os.path.join(SCRIPTS, "score-subagent.py")], input=json.dumps(pl).encode(),
+                           capture_output=True, env=env_nocpd, cwd=wd)
+        p = subprocess.run(["py", os.path.join(SCRIPTS, "score-subagent.py")], input=json.dumps(
+            dict(pl, agent_type="", agent_transcript_path=None, agent_id="unscoped-ph-%d" % i)).encode(),
+            capture_output=True, env=env_nocpd, cwd=wd)
+        subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--role", "smoke-unscoped",
+                        "--lesson", "unscoped lesson %d %s" % (i, NONCE)], env=env_nocpd, cwd=wd, capture_output=True)
+        subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--role", "smoke-unscoped", "--domain", "x",
+                        "--lesson", "unscoped domain lesson %d %s" % (i, NONCE)], env=env_nocpd, cwd=wd, capture_output=True)
+        subprocess.run(["py", os.path.join(SCRIPTS, "flow-board.py"), "--note", "unscoped note %d" % i, "--role", "r"],
+                       env=env_nocpd, cwd=wd, capture_output=True)
+    run("rollup-runlog.py", {"cwd": tmpcwd, "hook_event_name": "Stop"}, env_nocpd)
+    check(real_dirs() == before_dirs, "sessions from home and a temp dir create NO project folders (new: %s)"
+          % sorted(real_dirs() - before_dirs))
+    un = os.path.join(pdir, "_unscoped")
+    urows = [json.loads(l) for l in open(os.path.join(un, "runs.jsonl"), encoding="utf-8")] if os.path.exists(os.path.join(un, "runs.jsonl")) else []
+    check(sum(1 for r in urows if r.get("agent_id", "").startswith("unscoped-") and r.get("kind") == "real") == 2
+          and sum(1 for r in urows if r.get("kind") == "phantom") >= 2,
+          "real and phantom rows from both sessions land in _unscoped/runs.jsonl")
+    ub = os.path.join(un, "knowledge", "KNOWLEDGE_BOARD.md")
+    check(os.path.exists(ub) and open(ub, encoding="utf-8").read().count("unscoped domain lesson") == 2,
+          "domain lessons from unscoped sessions go to the _unscoped board, not a new project")
+    check(os.path.exists(os.path.join(un, "flow-board.md")), "flow-board notes from unscoped sessions go to _unscoped")
+    p = subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--init-project", "Brand New Proj"],
+                       env=env_nocpd, cwd=tmpcwd, capture_output=True, text=True)
+    check(p.returncode == 0 and os.path.isdir(os.path.join(pdir, "Brand-New-Proj", "knowledge"))
+          and os.path.isdir(os.path.join(pdir, "Brand-New-Proj", "inbox", "processed")),
+          "--init-project creates the project folder deliberately")
+    rc, out, secs = run("hook-status.py", {"cwd": tmpcwd, "source": "startup"}, env_nocpd)
+    check("go to projects/_unscoped/" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
+          "banner warns that an unscoped session's rows go to _unscoped")
 
     # --- SubagentStart doctrine: named custom roles only
     roles_dir = os.path.join(scratch, "agents-defs")

@@ -27,7 +27,10 @@ import _paths
 
 def main():
     ap = argparse.ArgumentParser(description="Log a lesson into the team-memory loop.")
-    ap.add_argument('--lesson', required=True, help="the durable, reusable takeaway")
+    ap.add_argument('--lesson', default=None, help="the durable, reusable takeaway")
+    ap.add_argument('--init-project', default=None, metavar="NAME",
+                    help="deliberately create projects/<slug>/ (inbox + knowledge). Hooks never create "
+                         "project folders; lessons for a project with no folder go to projects/_unscoped/")
     ap.add_argument('--project', default=None,
                     help="defaults to the resolved project: $CLAUDE_PROJECT_DIR, else git repo root, else cwd")
     ap.add_argument('--role', default='main-session')
@@ -40,7 +43,16 @@ def main():
                          "presentations, agent-config) instead of shared LESSONS.md")
     a = ap.parse_args()
 
+    if a.init_project:
+        d = _paths.init_project(a.init_project)
+        print("Project folder ready: {0}".format(d))
+        if not a.lesson:
+            return
+    if not a.lesson:
+        ap.error("--lesson is required (or use --init-project NAME)")
+
     project = _paths.project_name(explicit=a.project)
+    scoped = os.path.isdir(_paths.project_dir(project))
     inbox = Path(_paths.project_dir(project, make=True)) / 'inbox'
     body = "project: {0}\nrole: {1}\ntask: {2}\ndeliverables: {3}\nstatus: {4}\nlesson: {5}\nfriction: {6}\n".format(
         project, a.role, a.task, a.deliverables, a.status, a.lesson, a.friction)
@@ -55,7 +67,11 @@ def main():
     tmp.write_text(body, encoding='utf-8')
     os.replace(str(tmp), str(dest))
     print("Logged lesson to {0}".format(dest))
-    if not os.path.isdir(os.path.join(_paths.project_dir(project), "knowledge")):
+    if not scoped:
+        print("WARNING: project '{0}' has no team-memory folder, so this lesson went to projects/{1}/. "
+              "If it is a real project, run: log_lesson.py --init-project \"{2}\"".format(
+                  _paths.slug(project), _paths.UNSCOPED, project))
+    elif not os.path.isdir(os.path.join(_paths.project_dir(project), "knowledge")):
         print("NOTE: project '{0}' has no knowledge board yet -- check --project / cwd if unexpected.".format(
             _paths.slug(project)))
     target = ("projects/{0}/knowledge/KNOWLEDGE_BOARD.md".format(_paths.slug(project)) if a.domain

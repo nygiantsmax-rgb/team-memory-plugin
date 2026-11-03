@@ -10,7 +10,9 @@ roll it up automatically; you only WRITE through the two CLI tools below. The pr
 as --project NAME, else $CLAUDE_PROJECT_DIR or cwd mapped to its git repo root (a worktree maps to
 its parent repo). Pass --project when unsure; the startup banner warns when the resolved project
 has no folder. Each log_lesson call writes its own inbox/<role>__<ts>__<sha8>.md, so nothing is
-overwritten.
+overwritten. Hooks never create a project folder: if the resolved project has none, lessons, runs
+and flow-board notes go to `projects/_unscoped/`. Create a real new project deliberately with
+`log_lesson.py --init-project "<name>"`.
 
 ## Log a lesson (mandatory after every bug fix or wrong-approach correction)
 
