@@ -69,6 +69,45 @@ def ensure_state_dir():
         pass
 
 
+def _git_common_parent(start):
+    """Parent of `git rev-parse --git-common-dir` (which returns the .git folder itself, possibly
+    relative). Maps a worktree to its parent repo. None if not in a repo or git is unavailable."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=start, capture_output=True,
+                           text=True, timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    out = (p.stdout or "").strip()
+    if p.returncode != 0 or not out:
+        return None
+    gd = out if os.path.isabs(out) else os.path.join(start, out)
+    return os.path.dirname(os.path.abspath(gd).rstrip("\\/"))
+
+
+def project_root(cwd=None):
+    """Directory that names the project, resolved in order:
+      1. $CLAUDE_PROJECT_DIR (stable when cwd changes mid-session), else cwd
+      2. mapped through the parent of `git rev-parse --git-common-dir`, so a worktree or a repo
+         subfolder resolves to the parent repo (applied to (1) as well: a session launched INSIDE a
+         worktree still names the parent project)
+    An explicit --project NAME (log_lesson / flow-board) bypasses this entirely."""
+    start = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
+    start = os.path.abspath(start)
+    if os.path.isdir(start):
+        repo = _git_common_parent(start)
+        if repo:
+            return repo
+    return start
+
+
+def project_name(cwd=None, explicit=None):
+    """Project folder name for slug(): explicit name > project_root(cwd) basename."""
+    if explicit:
+        return explicit
+    return os.path.basename(project_root(cwd).rstrip("\\/")) or "unknown"
+
+
 def utf8_stdio():
     """Every hook calls this first: Windows Python defaults stdout to cp1252, which crashes or
     garbles lessons containing arrows / em-dashes."""

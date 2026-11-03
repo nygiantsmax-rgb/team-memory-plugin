@@ -277,10 +277,14 @@ def check_selfreport(project, role, has_flags):
     """selfreport-miss: a det flag fired but the role's run-log said friction: none."""
     if not has_flags or not project or not role:
         return None, False
-    p = os.path.join(_paths.project_dir(project), "inbox", "%s.md" % role)
-    if not os.path.isfile(p):
+    inbox = os.path.join(_paths.project_dir(project), "inbox")
+    # legacy fixed name <role>.md, or log_lesson's <role>__<ts>__<sha8>.md (newest wins)
+    hits = [h for h in [os.path.join(inbox, "%s.md" % role)] if os.path.isfile(h)]
+    hits += _glob.glob(os.path.join(inbox, "%s__*.md" % _glob.escape(role)))
+    if not hits:
         # may already be rolled up to processed/ -- best-effort, no-op if absent
         return None, False
+    p = max(hits, key=os.path.getmtime)
     try:
         with open(p, encoding="utf-8-sig") as f:
             for line in f:
@@ -332,7 +336,7 @@ def main():
     agent_id = payload.get("agent_id") or payload.get("agentId")
     session_id = payload.get("session_id") or payload.get("sessionId")
     cwd = payload.get("cwd") or os.getcwd()
-    project = os.path.basename(cwd.rstrip("\\/")) if cwd else ""
+    project = _paths.project_name(cwd)
 
     # Phantom first and cheap: no glob, no parse, no judge, no counter. Its
     # last_assistant_message is never read (it can carry text the user never typed, #88995).

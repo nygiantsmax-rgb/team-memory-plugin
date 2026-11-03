@@ -47,7 +47,7 @@ def main():
     ap.add_argument("--reset", action="store_true")
     a = ap.parse_args()
 
-    project = a.project or os.path.basename(os.getcwd().rstrip("\\/")) or "unknown"
+    project = _paths.project_name(explicit=a.project)
     path = board_path(project)
 
     if a.reset:

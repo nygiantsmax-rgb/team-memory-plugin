@@ -6,8 +6,11 @@ description: How to write to this machine's persistent team memory - log a lesso
 # Team memory (plugin)
 
 Data lives in `~/.claude/team-memory/` (or `$TEAM_MEMORY_DIR`). This plugin's hooks read and
-roll it up automatically; you only WRITE through the two CLI tools below. The slug is derived
-from the CURRENT DIRECTORY name - run from the project root or the entry lands under a stray slug.
+roll it up automatically; you only WRITE through the two CLI tools below. The project is resolved
+as --project NAME, else $CLAUDE_PROJECT_DIR or cwd mapped to its git repo root (a worktree maps to
+its parent repo). Pass --project when unsure; the startup banner warns when the resolved project
+has no folder. Each log_lesson call writes its own inbox/<role>__<ts>__<sha8>.md, so nothing is
+overwritten.
 
 ## Log a lesson (mandatory after every bug fix or wrong-approach correction)
 

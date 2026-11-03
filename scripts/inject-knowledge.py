@@ -25,7 +25,7 @@ MAX_CHARS = 6000
 
 def build(cwd):
     """Returns (context_text or "", info). info = {slug, chars, injected_chars, dropped, files}."""
-    project = os.path.basename((cwd or "").rstrip("\\/")) or "unknown"
+    project = _paths.project_name(cwd)
     slug = _paths.slug(project)
     kdir = os.path.join(_paths.project_dir(project), "knowledge")
     files = [f for f in sorted(_glob.glob(os.path.join(kdir, "*.md"))) if not f.endswith("-archive.md")]

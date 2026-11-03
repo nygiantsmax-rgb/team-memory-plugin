@@ -146,7 +146,8 @@ def main():
         payload = {}
     cwd = payload.get("cwd") or os.getcwd()
     source = payload.get("source") or "?"
-    slug = _paths.slug(os.path.basename(cwd.rstrip("\\/")) or "unknown")
+    slug = _paths.slug(_paths.project_name(cwd))
+    slug_missing = not os.path.isdir(_paths.project_dir(slug))
 
     st = {label: status_of(settings, plugin, ev, stem) for ev, stem, label in EXPECTED}
     judge = "on" if flag(_paths.config("monitor-config.json"), "llm_judge") else "off"
@@ -164,6 +165,9 @@ def main():
         "  INJECTED %s" % budgets(cwd),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
+    if slug_missing:
+        lines.append("  WARNING  project '%s' (from %s) has no team-memory folder yet -- a new project, or "
+                     "the resolver picked the wrong root" % (slug, _paths.project_root(cwd)))
     over = over_budget_roles()
     if over:
         lines.append("  WARNING  role memory over 9k (partly loaded; curator should trim): %s" % ", ".join(over))

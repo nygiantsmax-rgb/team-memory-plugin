@@ -45,6 +45,12 @@ def snapshot():
 
 
 LIVE_AM = os.path.join(os.path.expanduser("~"), ".claude", "agent-memory")
+REAL_PROJECTS = [
+    r"C:\Users\nygia\OneDrive\Desktop\Projects\Volitility Model",
+    r"C:\Users\nygia\OneDrive\Desktop\Projects\risk model",
+    r"C:\Users\nygia\OneDrive\Desktop\Projects\finance-tracker",
+    r"C:\Users\nygia\OneDrive\Desktop\Claude setup",
+]
 
 
 def am_snapshot():
@@ -231,6 +237,65 @@ def main():
     p = subprocess.run(["py", os.path.join(SCRIPTS, "rollup-scorecard.py"), "--self-test"],
                        capture_output=True, env=env)
     check(p.returncode == 0, "rollup-scorecard --self-test passes")
+
+    # --- 3a: project resolver (rename guard, worktree/subfolder mapping, CLAUDE_PROJECT_DIR)
+    sys.path.insert(0, SCRIPTS)
+    import _paths as P
+    saved_cpd = os.environ.pop("CLAUDE_PROJECT_DIR", None)
+    for folder in REAL_PROJECTS:
+        if os.path.isdir(folder):
+            old, new = P.slug(os.path.basename(folder)), P.slug(P.project_name(folder))
+            check(old == new, "rename guard: %s stays %s (resolver gave %s)" % (folder, old, new))
+    repo = os.path.join(scratch, "proj space")
+    os.makedirs(os.path.join(repo, "sub", "deeper"))
+    g = lambda *a: subprocess.run(["git"] + list(a), cwd=repo, capture_output=True)
+    g("init", "-q", "-b", "main")
+    open(os.path.join(repo, "f.txt"), "w").write("x")
+    g("add", "-A")
+    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    wt = os.path.join(scratch, "wt-other-name")
+    g("worktree", "add", "-q", wt)
+    check(P.project_name(os.path.join(repo, "sub", "deeper")) == "proj space", "repo subfolder resolves to the repo root")
+    check(P.project_name(wt) == "proj space", "worktree resolves to its parent repo (got %s)" % P.project_name(wt))
+    os.environ["CLAUDE_PROJECT_DIR"] = wt
+    check(P.project_name(os.path.join(scratch)) == "proj space",
+          "CLAUDE_PROJECT_DIR beats cwd, and a worktree project dir still maps to the parent repo")
+    os.environ.pop("CLAUDE_PROJECT_DIR")
+    nogit = os.path.join(scratch, "plain folder")
+    os.makedirs(nogit)
+    check(P.project_name(nogit) == "plain folder", "non-repo folder resolves to cwd basename")
+    check(P.project_name(nogit, explicit="Given") == "Given", "explicit --project wins")
+    if saved_cpd is not None:
+        os.environ["CLAUDE_PROJECT_DIR"] = saved_cpd
+
+    # --- 3a: inbox names: two same-role logs in one second are both kept; no-role file parses
+    env_nocpd = {k: v for k, v in env.items() if k != "CLAUDE_PROJECT_DIR"}
+    inbox = os.path.join(tm, "projects", "Volitility-Model", "inbox")
+    for f in os.listdir(inbox):
+        if f.endswith(".md"):
+            os.remove(os.path.join(inbox, f))
+    for les in ("first same-role lesson " + UNI, "second same-role lesson"):
+        subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--project", "Volitility Model",
+                        "--role", "smoke-role", "--lesson", les], env=env_nocpd, cwd=CWD, capture_output=True)
+    names = sorted(f for f in os.listdir(inbox) if f.startswith("smoke-role__"))
+    check(len(names) == 2 and all(n.count("__") == 2 for n in names),
+          "two same-role logs both kept as <role>__<ts>__<sha8>.md (%s)" % names)
+    check(not [f for f in os.listdir(inbox) if f.endswith(".tmp")], "no temp files left in inbox")
+    open(os.path.join(inbox, "norole-tester__20261102000000__deadbeef.md"), "w", encoding="utf-8").write(
+        "project: Volitility-Model\ntask: t\nlesson: a lesson with no role line\n")
+    rc, out, secs = run("rollup-runlog.ps1", {"cwd": CWD, "hook_event_name": "Stop"}, env_nocpd)
+    res = open(os.path.join(tm, "RESUME.md"), encoding="utf-8-sig").read()
+    les_txt = open(lessons, encoding="utf-8-sig").read()
+    check("| Volitility-Model | norole-tester |" in res and "/ norole-tester\n" in les_txt.replace("\r\n", "\n"),
+          "lesson file with no role: line records role from the filename prefix")
+    check(les_txt.count("same-role lesson") == 2 and UNI in les_txt, "both same-role lessons rolled up, non-ASCII intact")
+
+    # --- 3a: banner warns when the resolved project has no folder
+    rc, out, secs = run("hook-status.py", {"cwd": nogit, "source": "startup"}, env_nocpd)
+    check("has no team-memory folder yet" in (json.loads(out).get("systemMessage", "") if out.strip() else ""),
+          "banner warns for a project with no folder")
+    rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, env_nocpd)
+    check("has no team-memory folder yet" not in out, "banner silent for a known project")
 
     # --- SubagentStart: role memory loader against a COPY of agent-memory
     am = os.path.join(scratch, "agent-memory")

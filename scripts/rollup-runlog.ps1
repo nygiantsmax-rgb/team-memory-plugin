@@ -31,7 +31,9 @@ try {
             }
             $date  = Get-Date -Format 'yyyy-MM-dd'
             $proj  = if ($h.project)      { $h.project }      else { Split-Path -Leaf (Split-Path -Parent $f.DirectoryName) }
-            $role  = if ($h.role)         { $h.role }         else { $f.BaseName }
+            # no role: line -> filename prefix before the first '__' (log_lesson names files
+            # <role>__<ts>__<sha8>.md), never the full basename
+            $role  = if ($h.role)         { $h.role }         else { ($f.BaseName -split '__', 2)[0] }
             $task  = if ($h.task)         { $h.task }         else { '' }
             $dlv   = if ($h.deliverables) { $h.deliverables } else { '' }
             $stat  = if ($h.status)       { $h.status }       else { '' }

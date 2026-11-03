@@ -31,10 +31,15 @@
 - [ ] Curator: trim domain-reviewer, interface-designer, oracle-verifier, qa under 9k, then drop their item 4
 
 ## Step 3: ledger / dedup / lock / boards / resolver
-- [ ] see plan
-- [ ] After the project_root() resolver ships, rewrite the LESSONS head rule "log_lesson.py and
-      flow-board.py derive the slug from cwd; confirm cwd is the project root first" to match
-      the resolver order (--project, CLAUDE_PROJECT_DIR, git common-dir parent, cwd)
+- [x] Pre-step: private local git repos in ~/.claude/agents (4c8876f) and ~/.claude/agent-memory (e8db843)
+- [x] 3a: _paths.project_root/project_name (CLAUDE_PROJECT_DIR or cwd -> git common-dir parent);
+      callers: log_lesson, flow-board, inject-knowledge, hook-status, score-subagent
+- [x] 3a: inbox names <role>__<ts>__<sha8>.md via temp + os.replace; score-subagent self-report globs them
+- [x] 3a: rollup role fallback = filename prefix before first '__'
+- [x] 3a: rename guard (4 real projects), worktree/subfolder/CLAUDE_PROJECT_DIR tests; banner warns unknown slug
+- [x] 3a: LESSONS head slug rule rewritten (head 6,851 chars)
+- [ ] 3b: rollup port + ledger seed + dedup + lock + divider fallback + daily commit (team-memory, agents, agent-memory)
+- [ ] 3c: board split (finance recovery playbook into HEAD) + inject-knowledge at 5,000
 - [ ] When splitting the finance-tracker board, move the contaminated-workbook recovery playbook
       (now a tail block, moved from the LESSONS head 2026-11-02) into that board's HEAD
 

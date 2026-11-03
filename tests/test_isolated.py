@@ -137,12 +137,13 @@ def main():
     rc = subprocess.run(["py", os.path.join(copy, "bin", "log_lesson.py"), "--lesson", NONCE + " rollup",
                          "--project", "Volitility-Model", "--role", "plugin-test"], env=env, cwd=CWD,
                         capture_output=True).returncode
-    inbox = os.path.join(copy, "projects", "Volitility-Model", "inbox", "plugin-test.md")
-    check(rc == 0 and os.path.isfile(inbox), "log_lesson via shim wrote an inbox entry in the copy")
+    import glob as _g
+    inbox_glob = os.path.join(copy, "projects", "Volitility-Model", "inbox", "plugin-test__*__*.md")
+    check(rc == 0 and len(_g.glob(inbox_glob)) == 1, "log_lesson via shim wrote one <role>__<ts>__<sha8>.md entry")
     rc, out, err = run(ps("rollup-runlog.ps1"), {"cwd": CWD, "hook_event_name": "Stop"}, env)
     tail = open(lp, encoding="utf-8").read()
     check(rc == 0 and tail.count(NONCE + " rollup") == 1, "rollup-runlog appended the lesson exactly once")
-    check(not os.path.isfile(inbox), "rollup-runlog moved the inbox entry to processed/")
+    check(not _g.glob(inbox_glob), "rollup-runlog moved the inbox entry to processed/")
 
     # 7. rollup-scorecard and score-subagent (minimal payload; must stay bulletproof)
     rc, out, err = run(py("rollup-scorecard.py"), {"cwd": CWD, "hook_event_name": "Stop"}, env)
