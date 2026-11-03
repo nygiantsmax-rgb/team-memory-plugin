@@ -28,7 +28,6 @@
 - [x] Item 4 removed from 9 roles; kept in 4 over-budget; 2 startup-block hashes (1523a3099e / c8ba655c3a)
 - [x] tools/canary.ps1 monthly rerun: PASS, byte-identical restore
 - [x] domains/memory-system.md updated; lesson logged
-- [ ] Curator: trim domain-reviewer, interface-designer, oracle-verifier, qa under 9k, then drop their item 4
 
 ## Step 3: ledger / dedup / lock / boards / resolver
 - [x] Pre-step: private local git repos in ~/.claude/agents (4c8876f) and ~/.claude/agent-memory (e8db843)
@@ -43,9 +42,14 @@
 - [x] 3b: consolidate ranks from ledger (hits x 0.5^(age/30)), PROMOTED RULES STILL FAILING, near-dups
 - [x] 3b: side-agent finding: 13 role files default run-log path -> inbox\<role>__<6 random>.md (agents e06b429)
 - [x] 3b: tests redirect AGENTS_DIR / AGENT_MEMORY_DIR; live repo HEADs asserted unchanged
-- [ ] 3c: board split (finance recovery playbook into HEAD) + inject-knowledge at 5,000
-- [ ] When splitting the finance-tracker board, move the contaminated-workbook recovery playbook
-      (now a tail block, moved from the LESSONS head 2026-11-02) into that board's HEAD
+- [x] 3c: inject-knowledge injects HEAD only (above === CANDIDATES ===, legacy marker fallback), 5,000
+- [x] 3c: board CANDIDATES cap 30 -> -archive.md
+- [x] 3c: boards split: Volitility (HEAD 4,469 whole), Claude-setup (## heading), finance-tracker
+      (recovery playbook promoted to HEAD section 2; HEAD over budget, bottom sections trimmed),
+      risk-model (9 tail blocks -> 7 verbatim HEAD bullets in 5 sections, 3,614 chars; originals archived)
+- [x] Move the contaminated-workbook recovery playbook into the finance-tracker HEAD
+- [ ] Curator: trim finance-tracker HEAD under 5,000 (its Build status section is not loaded today)
+- [ ] Curator: trim domain-reviewer, interface-designer, oracle-verifier, qa under 9k, then drop their item 4
 
 ## Step 4: plugin cutover
 - [ ] see plan

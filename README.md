@@ -47,7 +47,9 @@ newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` s
 ## Budgets and phantoms
 
 - Hook output over 10,000 chars is replaced by a 2KB preview, so every injector has a budget:
-  doctrine 8,000 chars, board 6,000 for now (5,000 from step 3). Over budget, the first line
+  doctrine 8,000 chars; board HEAD 5,000 (only the part above `=== CANDIDATES ===` is injected;
+  rollup appends below it, capped at 30 blocks with overflow to `-archive.md`); role memory
+  9,000 at SubagentStart. Over budget, the first line
   says so (`DOCTRINE OVER BUDGET (n/8000)`), and whole sections are dropped from the bottom
   and listed as `Not loaded (read the file): ...`. Nothing is cut mid-text (`_paths.trim_sections`).
   The startup banner shows the injected chars per block.

@@ -192,15 +192,62 @@ def main():
     open(lessons, "w", encoding="utf-8").write(live_head)
 
     # --- board: non-ASCII + section trimming
+    # --- 3c: boards inject HEAD only (above === CANDIDATES ===), 5000 budget, whole sections
     board = os.path.join(tm, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
     btxt = open(board, encoding="utf-8-sig").read()
-    open(board, "w", encoding="utf-8").write(btxt + "\n\n## Smoke section\n" + UNI + "\n")
+    check("=== CANDIDATES ===" in btxt, "Volitility board has the CANDIDATES divider")
+    open(board, "w", encoding="utf-8").write(btxt.rstrip("\n") + "\n\n### 2026-11-02 - smoke / smoke\nlesson: CANDIDATE-ONLY "
+                                             + NONCE + "\n")
+    btxt_head = btxt[:btxt.find("=== CANDIDATES ===")]
+    btxt_head = btxt_head[:btxt_head.rfind("<!--")] if "<!--" in btxt_head[-200:] else btxt_head
+    btxt_head = btxt_head.strip()
     rc, out, secs = run("inject-knowledge.py", {"cwd": CWD, "source": "startup"}, env)
-    k = ctx(contract("inject-knowledge.py[board]", rc, out, secs))
-    if len(btxt) > 6000:
-        check("BOARD OVER BUDGET" in k and "Not loaded (read the file):" in k,
-              "over-budget board: warned + dropped sections listed")
+    k = ctx(contract("inject-knowledge.py[Volitility]", rc, out, secs))
+    check("CANDIDATE-ONLY" not in k and "consolidated by curator" not in k, "CANDIDATES section is never injected")
+    if len(btxt_head) <= 5000:
+        check(btxt_head in k and "OVER BUDGET" not in k, "Volitility HEAD (%d chars) injected whole" % len(btxt_head))
     check("[... truncated" not in k, "board never cut mid-text")
+
+    fin_cwd = REAL_PROJECTS[2]
+    fin = open(os.path.join(tm, "projects", "finance-tracker", "knowledge", "KNOWLEDGE_BOARD.md"), encoding="utf-8-sig").read()
+    fin_head = fin[:fin.find("=== CANDIDATES ===")]
+    rc, out, secs = run("inject-knowledge.py", {"cwd": fin_cwd, "source": "startup"}, env)
+    k = ctx(contract("inject-knowledge.py[finance-tracker]", rc, out, secs))
+    check("## Recovery playbook: contaminated workbook" in k and "surgical fix" in k,
+          "finance-tracker: recovery playbook is in the HEAD and loads")
+    if len(fin_head.strip()) > 5000:
+        check(k.startswith("BOARD OVER BUDGET (") and "/5000)" in k.splitlines()[0] and "Not loaded (read the file):" in k,
+              "finance-tracker over budget: BOARD OVER BUDGET (n/5000) first line + Not loaded footer")
+    body = k.split("\n", 2)[-1].split("\nNot loaded (read the file):")[0]
+    check(all(c.strip() in fin_head for c in body.split("\n\n")[1:] if c.strip()),
+          "finance-tracker: injected HEAD chunks are whole (no mid-text cut)")
+    rc, out, secs = run("inject-knowledge.py", {"cwd": REAL_PROJECTS[1], "source": "startup"}, env)
+    k = ctx(contract("inject-knowledge.py[risk-model]", rc, out, secs))
+    check(len(k) > 3000 and "Tail index from a confidence level" in k and "friction:" not in k,
+          "risk-model: promoted HEAD loads (%d chars), no friction noise" % len(k))
+
+    legacy = os.path.join(tm, "projects", "legacy-proj", "knowledge")
+    os.makedirs(legacy)
+    open(os.path.join(legacy, "KNOWLEDGE_BOARD.md"), "w", encoding="utf-8").write(
+        "# legacy\n\n## Facts\n- legacy head fact\n\n<!-- AUTO-APPENDED LESSONS BELOW (rollup-runlog.ps1) -->\n\n"
+        "### 2026-01-01 - legacy / x\nlesson: legacy tail lesson\n")
+    lp_cwd = os.path.join(scratch, "legacy-proj")
+    os.makedirs(lp_cwd)
+    rc, out, secs = run("inject-knowledge.py", {"cwd": lp_cwd, "source": "startup"}, env)
+    k = ctx(contract("inject-knowledge.py[legacy marker]", rc, out, secs))
+    check("legacy head fact" in k and "legacy tail lesson" not in k, "legacy board: HEAD above the AUTO-APPENDED marker only")
+
+    capb = os.path.join(tm, "projects", "cap-proj", "knowledge")
+    os.makedirs(capb)
+    open(os.path.join(capb, "KNOWLEDGE_BOARD.md"), "w", encoding="utf-8").write(
+        "# cap\n\n## Facts\n- f\n\n=== CANDIDATES ===\n" +
+        "".join("\n### 2026-01-%02d - cap / r\nlesson: cap block %02d\n" % (i + 1, i) for i in range(35)))
+    run("rollup-runlog.py", {"cwd": CWD, "hook_event_name": "Stop"}, env)
+    ct = open(os.path.join(capb, "KNOWLEDGE_BOARD.md"), encoding="utf-8").read()
+    ca = open(os.path.join(capb, "KNOWLEDGE_BOARD-archive.md"), encoding="utf-8").read()
+    check(ct.count("\n### ") == 30 and "cap block 34" in ct and "cap block 00" not in ct and ca.count("cap block") == 5
+          and ct.startswith("# cap\n\n## Facts\n- f"),
+          "board CANDIDATES capped at 30, 5 oldest archived, HEAD untouched")
 
     # --- SubagentStop: phantom (missing transcript path) must be fast and write a phantom row
     runs = os.path.join(tm, "projects", "Volitility Model".replace(" ", "-"), "runs.jsonl")
@@ -355,7 +402,8 @@ def main():
     rc, out, secs = rollup()
     check(rc == 0 and secs < 5.0, "rollup-runlog.py exit 0 in %.2fs" % secs)
     txt = open(lessons, encoding="utf-8-sig").read()
-    row = [r for r in ledger_rows() if NONCE in r["norm_text"].upper() or "smoke replay lesson" in r["norm_text"]]
+    row = [r for r in ledger_rows() if "smoke replay lesson" in r["norm_text"]]
+    check(len(row) == 1, "exactly one ledger row for the replayed lesson (%d)" % len(row))
     check(txt.count(replay) == 1 and row and row[0]["hits"] == 2,
           "two-append replay: 1 block, hits=2 (blocks=%d hits=%s)" % (txt.count(replay), row[0]["hits"] if row else None))
 

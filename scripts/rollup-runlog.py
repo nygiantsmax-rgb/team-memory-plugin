@@ -38,7 +38,7 @@ import _paths
 MARKER = "<!-- AUTO-APPENDED LESSONS BELOW (rollup-runlog.ps1) -->"
 DIVIDER = "=== CANDIDATES ==="
 CAP = 20
-BOARD_CAP = 20
+BOARD_CAP = 30  # board CANDIDATES cap (step 3c); LESSONS tail stays at CAP
 STALE_S = 60
 JACCARD = 0.8
 GIT_TIMEOUT = 10

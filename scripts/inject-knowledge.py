@@ -6,8 +6,9 @@ Per-project knowledge model: each project has its own tree at team-memory/projec
 session starts knowing the project's specifics -- WITHOUT bleeding one project's knowledge into
 another. Cross-cutting PROCESS doctrine (LESSONS.md) is injected separately by inject-lessons.py.
 
-Trimming is section-aware (_paths.trim_sections): whole sections are dropped from the bottom and
-listed as "Not loaded", never cut mid-text.
+Only each file's curated HEAD (above '=== CANDIDATES ===', or the legacy AUTO-APPENDED marker) is
+injected, budget MAX_CHARS. Trimming is section-aware (_paths.trim_sections): whole sections are
+dropped from the bottom and listed as "Not loaded", never cut mid-text.
 
 Bulletproof: always exit 0; silent no-op if the project has no knowledge tree yet. utf-8-sig stdin.
 """
@@ -20,7 +21,24 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
 
-MAX_CHARS = 6000
+MAX_CHARS = 5000
+DIVIDER = "=== CANDIDATES ==="
+MARKER = "<!-- AUTO-APPENDED LESSONS BELOW"
+
+
+def head_of(text):
+    """Only the curated HEAD is injected: text above the CANDIDATES divider, else above the
+    legacy AUTO-APPENDED marker, else the whole file. The comment line that introduces the
+    divider is dropped with it."""
+    for tok in (DIVIDER, MARKER):
+        i = text.find(tok)
+        if i >= 0:
+            head = text[:i]
+            lines = head.rstrip().splitlines()
+            if lines and lines[-1].lstrip().startswith("<!--") and "divider" in lines[-1].lower():
+                lines = lines[:-1]
+            return "\n".join(lines).strip()
+    return text.strip()
 
 
 def build(cwd):
@@ -34,7 +52,7 @@ def build(cwd):
     for f in files:
         try:
             with open(f, encoding="utf-8-sig") as fh:
-                texts.append(fh.read().strip())
+                texts.append(head_of(fh.read()))
         except OSError:
             continue
     full = "\n\n".join(t for t in texts if t)
