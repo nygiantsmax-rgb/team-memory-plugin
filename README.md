@@ -1,0 +1,61 @@
+# team-memory (Claude Code plugin)
+
+Hook-driven persistent memory for agent teams, packaged as a plugin. This repo holds the
+**machinery only**: scripts, hook wiring, default config. All data (lessons, knowledge boards,
+run-logs, scorecards) stays in `~/.claude/team-memory/`, or `$TEAM_MEMORY_DIR` if you set it.
+Business data never goes in this repo.
+
+Windows-oriented: hooks call the `py` launcher and `powershell.exe`.
+
+## What it does
+
+| Event | Script | Effect |
+|---|---|---|
+| SessionStart | `bootstrap.py` | seeds `config/` from `defaults/config/` if a file is missing (never overwrites); refreshes CLI shims in `team-memory/bin/` |
+| SessionStart | `hook-status.py` | startup banner; flags `DOUBLE` if a hook is also wired in `settings.json` |
+| SessionStart | `consolidate-memory.py` | recurring-fact promotion queue -> `CONSOLIDATION.md` (optional LLM pass) |
+| SessionStart | `inject-lessons.ps1` | injects the curated `LESSONS.md` head + a `domains/` filename manifest |
+| SessionStart | `inject-knowledge.py` | injects the cwd project's `knowledge/*.md` (6000-char cap) |
+| SubagentStop | `score-subagent.py` | appends to `projects/<slug>/runs.jsonl`; optional LLM judge |
+| Stop | `rollup-runlog.ps1` | inbox run-logs -> `RESUME.md`, `LESSONS.md` tail, knowledge board |
+| Stop | `rollup-scorecard.py` | `runs.jsonl` -> `SCORECARD.md` |
+
+The `team-memory` skill tells the model how to log lessons and use the flow board.
+
+## Why shims
+
+The agent role files and `HANDOFF.md` call `~/.claude/team-memory/bin/{flow-board,log_lesson,set-tiers}.py`.
+The plugin's install path is versioned and changes on update, so `bootstrap.py` rewrites those three
+files on every session start as small forwarders to the installed copy. The original scripts get
+copied once to `bin/pre-plugin/` first. The hook scripts in `bin/` are left alone; they are the rollback.
+
+## Install (local marketplace)
+
+```powershell
+claude plugin marketplace add "C:\Users\nygia\OneDrive\Desktop\Projects\team-memory-plugin"
+claude plugin install team-memory@team-memory-local
+```
+
+Then **remove the 7 team-memory hook entries from `~/.claude/settings.json`**. Hooks on one event
+run in parallel, so if both copies are wired, two rollups read the same inbox file and write duplicate
+lesson blocks. Those duplicates push real lessons out of the 20-block tail. The startup banner shows
+`DOUBLE` until you remove them.
+
+Revert: `powershell -File tools\revert-to-settings-hooks.ps1`. It disables the plugin, restores the
+newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` scripts.
+
+## Config (in the data root, not here)
+
+`config/monitor-config.json` (`llm_judge`, `sample_rate`, `judge_model`), `config/consolidate-config.json`
+(`llm_consolidate`, `throttle_hours`), `config/judge-prompt.txt`. The copies in `defaults/` only seed a fresh machine.
+
+## Test
+
+```powershell
+py tests\test_isolated.py "$env:TEMP\tm-test"
+```
+
+The test copies the live tree to the scratch dir, points `TEAM_MEMORY_DIR` at the copy, and turns
+the LLM calls off. It runs every hook, uses nonces to prove each reader read the copy, and asserts
+that no live file's mtime changed. A different session's hooks writing to the live tree during the
+run fails the last check; re-run if that happens.

@@ -1,0 +1,6 @@
+{
+  "llm_judge": true,
+  "sample_rate": 20,
+  "judge_model": "claude-haiku-4-5",
+  "judge_timeout_s": 60
+}

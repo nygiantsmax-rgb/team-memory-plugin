@@ -1,0 +1,14 @@
+{
+  "name": "team-memory-local",
+  "description": "Local marketplace for the team-memory plugin (private machinery repo).",
+  "owner": {
+    "name": "nygiantsmax-rgb"
+  },
+  "plugins": [
+    {
+      "name": "team-memory",
+      "source": "./",
+      "description": "Hook-driven persistent memory for agent teams (doctrine + per-project knowledge injection, subagent scoring, run-log rollup)."
+    }
+  ]
+}
