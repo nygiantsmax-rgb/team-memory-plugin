@@ -1,6 +1,6 @@
 {
   "name": "team-memory",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Hook-driven persistent memory for agent teams: injects curated doctrine and per-project knowledge at SessionStart, scores subagents at SubagentStop, and rolls run-logs into LESSONS/RESUME/scorecard at Stop. Data lives in ~/.claude/team-memory (override with TEAM_MEMORY_DIR); the plugin ships only the machinery.",
   "author": {
     "name": "nygiantsmax-rgb"

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# deploy-test marker (harmless comment; reverted after the cache-refresh test)
 """hook-status.py -- SessionStart hook: show which team-memory hooks are live this session.
 
 Prints a concise status banner via systemMessage (user-visible at session start) AND

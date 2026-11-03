@@ -31,12 +31,31 @@ copied once to `bin/pre-plugin/` first. The hook scripts in `bin/` are left alon
 
 ## Status
 
-Installed and live since 2026-11-02 (v2.0.0, `team-memory@team-memory-local`, user scope).
-Location: **`C:\Users\nygia\dev\team-memory-plugin`** (moved out of OneDrive 2026-11-03, so sync
-can never lock or dehydrate a running hook script). A local-directory marketplace is read
-**straight from this folder** (`claude plugin list` shows "Read from: C:\Users\nygia\dev\team-memory-plugin"):
-a commit here is a deploy at the next session, and moving or deleting this folder disables every
-hook. Gate every commit with `py tests\smoke.py <scratch>`.
+Installed and live since 2026-11-02 (`team-memory@team-memory-local`, user scope).
+Location: **`C:\Users\nygia\dev\team-memory-plugin`** (moved out of OneDrive 2026-11-03).
+
+### Where the hooks actually run (measured 2026-11-03)
+
+- Claude Code keeps an install copy in `~/.claude/plugins/cache/team-memory-local/team-memory/<version>`
+  and records `version` + `gitCommitSha` for it in `~/.claude/plugins/installed_plugins.json`. That
+  copy is refreshed ONLY by `claude plugin update` after a version bump. A commit without a bump left
+  the cache untouched.
+- But for this local-directory marketplace the hooks **execute from this folder**: in fresh headless
+  sessions the banner reported `scripts at C:\Users\nygia\dev\team-memory-plugin\scripts` both before
+  and after the update. So any file SAVED here, committed or not, is live at the next session.
+- Consequences: never leave work in progress in this folder (edit on a branch or in a second clone,
+  bring only smoke-green commits here); deploy every change with `tools\deploy.ps1` so the install
+  record and cache match HEAD; moving or deleting this folder disables every hook.
+
+### Deploy procedure (the only supported way)
+
+1. `py tests\smoke.py <scratch>` passes (0 failures).
+2. Bump `version` in `.claude-plugin\plugin.json`.
+3. Commit (the tree must be clean).
+4. `powershell -File tools\deploy.ps1`. It refuses on a dirty tree, an un-bumped version, or a
+   failing smoke run, then pushes, runs `claude plugin update`, checks that the install record
+   equals HEAD, and runs `tools\canary.ps1` (headless SubagentStart check).
+5. New sessions pick the change up; running sessions keep their hooks until restart.
 
 ## Install / re-point (local marketplace)
 
@@ -70,8 +89,9 @@ newest `settings.json.pre-plugin-*` backup, and restores the `bin/pre-plugin/` s
   `_paths.is_phantom` (agent_type empty AND no own transcript) catches them, and they get a
   compact `kind: phantom` row and nothing else. The scorecard excludes them and reports their
   share. `tools/retag-phantoms.py` cleans up the history (by rule, with a backup).
-- Pre-cutover deploy: `powershell -File tools\deploy-to-bin.ps1` (compile gate, team-memory
-  snapshot commit, copy, hash check). Gate before every push: `py tests\smoke.py <scratch>`.
+- Deploy: `powershell -File tools\deploy.ps1` (see Deploy procedure). The old pre-cutover
+  `deploy-to-bin.ps1` is retired: nothing executes `team-memory\bin` hook scripts any more (they
+  are the rollback copy for `revert-to-settings-hooks.ps1`).
 
 ## Config (in the data root, not here)
 

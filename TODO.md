@@ -56,7 +56,12 @@
 - [x] subagent-doctrine.py: LESSONS head to named custom roles (no-tools quote test PASS)
 - [x] 4 role folders trimmed (user-approved proposals; 6.1k / 6.2k / 4.7k / 6.1k), item 4 removed; one startup hash
 - [x] Daily save commits hook-written paths only; agents/agent-memory warn-only
-- [x] deploy-to-bin refuses a dirty tree (snapshot-before-edits rule)
+- [x] deploy-to-bin refuses a dirty tree (snapshot-before-edits rule; retired 2026-11-03 for tools\deploy.ps1)
+
+## Deploy path (2026-11-03)
+- [x] Measured: cache refreshes only on bump + plugin update; hooks execute from the dev folder
+- [x] tools\deploy.ps1: refuses dirty tree / un-bumped version / failing smoke; push, update, record check, canary
+- [x] Comment probe reverted; deployed as 2.0.2 via deploy.ps1
 
 ## Step 4: plugin cutover
 - [x] Gate: smoke + test_isolated 0 failures; validate passed; v2.0.0 pushed (c087cbb)
