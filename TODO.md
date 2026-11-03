@@ -19,7 +19,16 @@
       domains/windows-python.md created; team-memory commit 1aa46f2; banner 6691/6691, no OVER BUDGET
 
 ## Step 2: SubagentStart role memory + canary
-- [ ] subagent-memory.py, canary, housekeeping, read-line removal (9 roles)
+- [x] subagent-memory.py (9k budget, trim_sections, footer, log line per spawn); hooks.json
+- [x] smoke: custom / over-budget / prefixed / no-folder (<0.5s) / invalid roles; 0 failures
+- [x] Wired in settings.json (backup settings.json.pre-step2-*); banner subagent-memory [OK], no DOUBLE
+- [x] Canary PELICAN-7: handoff-documenter PASS, 0 tools; Explore control NO CANARY, 0 tools
+- [x] domain-reviewer: 9,143 injected (9,219 rendered), 7 files, footer present; default model quotes it
+- [x] MEMORY.md created for advisor, big-picture-strategist, env-doctor
+- [x] Item 4 removed from 9 roles; kept in 4 over-budget; 2 startup-block hashes (1523a3099e / c8ba655c3a)
+- [x] tools/canary.ps1 monthly rerun: PASS, byte-identical restore
+- [x] domains/memory-system.md updated; lesson logged
+- [ ] Curator: trim domain-reviewer, interface-designer, oracle-verifier, qa under 9k, then drop their item 4
 
 ## Step 3: ledger / dedup / lock / boards / resolver
 - [ ] see plan

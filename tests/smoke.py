@@ -236,6 +236,9 @@ def main():
     am = os.path.join(scratch, "agent-memory")
     shutil.copytree(LIVE_AM, am)
     env_am = dict(env, AGENT_MEMORY_DIR=am)
+    sm_log = os.path.join(tm, "state", "subagent-memory.log")
+    if os.path.exists(sm_log):
+        os.remove(sm_log)  # the copy carries the live log; count only this run's spawns
     with open(os.path.join(am, "handoff-documenter", "MEMORY.md"), "a", encoding="utf-8") as fh:
         fh.write("\nSmoke canary: %s\n" % UNI)
     sa = lambda role: {"cwd": CWD, "hook_event_name": "SubagentStart", "agent_type": role,
