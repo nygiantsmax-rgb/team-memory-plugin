@@ -29,6 +29,7 @@ EXPECTED = [
     ("SessionStart", "inject-lessons", "inject-lessons"),
     ("SessionStart", "inject-knowledge", "inject-knowledge"),
     ("SubagentStart", "subagent-memory", "role-memory"),
+    ("SubagentStart", "subagent-doctrine", "role-doctrine"),
     ("SubagentStop", "score-subagent", "monitor"),
     ("Stop", "rollup-runlog", "rollup-runlog"),
     ("Stop", "rollup-scorecard", "rollup-scorecard"),
@@ -158,8 +159,8 @@ def main():
         "  (%s, scripts at %s)" % ("team-memory plugin" if FROM_PLUGIN else "settings.json wiring", BIN),
         "  READ     inject-lessons [%s]  inject-knowledge [%s]  consolidate [%s]" % (
             st["inject-lessons"], st["inject-knowledge"], st["consolidate"]),
-        "  MONITOR  subagent-memory [%s]  score-subagent [%s]   (LLM judge: %s)" % (
-            st["role-memory"], st["monitor"], judge),
+        "  MONITOR  subagent-memory [%s]  subagent-doctrine [%s]  score-subagent [%s]   (LLM judge: %s)" % (
+            st["role-memory"], st["role-doctrine"], st["monitor"], judge),
         "  WRITE    rollup-runlog [%s]    rollup-scorecard [%s]   (dream: %s)" % (
             st["rollup-runlog"], st["rollup-scorecard"], dream),
         "  INJECTED %s" % budgets(cwd),
@@ -168,6 +169,18 @@ def main():
     if slug_missing:
         lines.append("  WARNING  project '%s' (from %s) has no team-memory folder yet -- a new project, or "
                      "the resolver picked the wrong root" % (slug, _paths.project_root(cwd)))
+    try:
+        for repo, s in sorted(_module("rollup-runlog.py").daily_status().items()):
+            if s["other"]:
+                names = s["other"][:6]
+                more = len(s["other"]) - len(names)
+                what = ("daily save SKIPPED, unsaved non-hook files" if repo == _paths.ROOT
+                        else "unsaved hand edits (never auto-committed)")
+                lines.append("  WARNING  %s: %s: %s%s -- commit them with their own message" % (
+                    os.path.basename(repo.rstrip("\\/")), what, ", ".join(names),
+                    " (+%d more)" % more if more else ""))
+    except Exception:
+        pass
     over = over_budget_roles()
     if over:
         lines.append("  WARNING  role memory over 9k (partly loaded; curator should trim): %s" % ", ".join(over))

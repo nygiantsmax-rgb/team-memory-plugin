@@ -485,6 +485,72 @@ def main():
     run("rollup-runlog.py", {"cwd": CWD}, env_git)
     msgs = tg("log", "--format=%s").stdout.splitlines()
     check(sum("daily memory snapshot" in m for m in msgs) == 1, "daily commit made once per day (%s)" % msgs[:3])
+    # --- daily save: hook-written paths only; any other unsaved file blocks it; agents warn-only
+    def daily_count():
+        return sum("daily memory snapshot" in m for m in tg("log", "--format=%s").stdout.splitlines())
+
+    def banner(e):
+        rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, e)
+        return json.loads(out).get("systemMessage", "") if out.strip() else ""
+
+    os.remove(dstate)
+    before_n = daily_count()
+    dom = os.path.join(tm, "domains", "memory-system.md")
+    open(dom, "a", encoding="utf-8").write("\nhand edit in progress\n")
+    log("blocked daily lesson " + NONCE)
+    run("rollup-runlog.py", {"cwd": CWD}, env_git)
+    check(daily_count() == before_n, "unsaved hand edit (domains file) blocks the daily save")
+    b = banner(env_git)
+    check("daily save SKIPPED" in b and "domains/memory-system.md" in b, "banner names the blocking file")
+    tg("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "hand edit", "--", "domains/memory-system.md")
+    run("rollup-runlog.py", {"cwd": CWD}, env_git)
+    check(daily_count() == before_n + 1, "after the hand edit is committed, the daily save runs")
+    names = [n for n in tg("show", "--name-only", "--format=", "HEAD").stdout.splitlines() if n.strip()]
+    check(names and all(n.startswith("state/") or n in ("LESSONS.md", "RESUME.md", "ledger.jsonl", "CONSOLIDATION.md", "SCORECARD.md")
+                        or "/inbox/" in n or n.endswith("runs.jsonl") or n.endswith("-archive.md") for n in names)
+          and "domains/memory-system.md" not in names,
+          "daily commit holds only hook-written paths (%s)" % names[:6])
+    os.remove(dstate)
+    txt = open(lessons, encoding="utf-8-sig").read()
+    open(lessons, "w", encoding="utf-8").write(txt.replace("# Standing doctrine", "# Standing doctrine (hand edit)", 1))
+    log("rollup appends while the head is hand-edited " + NONCE)
+    n0 = daily_count()
+    run("rollup-runlog.py", {"cwd": CWD}, env_git)
+    check(daily_count() == n0 and "LESSONS.md" in banner(env_git),
+          "hand-edited LESSONS head blocks the daily save even though the rollup also appended")
+    agents_repo = os.path.join(scratch, "agents-repo")
+    os.makedirs(agents_repo)
+    ag = lambda *a: subprocess.run(["git", "-C", agents_repo] + list(a), capture_output=True, text=True)
+    ag("init", "-q", "-b", "main")
+    open(os.path.join(agents_repo, "x.md"), "w").write("x")
+    ag("add", "-A")
+    ag("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+    open(os.path.join(agents_repo, "x.md"), "w").write("edited")
+    env_ag = dict(env_git, AGENTS_DIR=agents_repo)
+    run("rollup-runlog.py", {"cwd": CWD}, env_ag)
+    check(len(ag("log", "--format=%s").stdout.splitlines()) == 1, "agents repo is never auto-committed")
+    check("agents-repo: unsaved hand edits (never auto-committed): x.md" in banner(env_ag),
+          "banner warns about unsaved hand edits in agents/ by name")
+
+    # --- SubagentStart doctrine: named custom roles only
+    roles_dir = os.path.join(scratch, "agents-defs")
+    os.makedirs(roles_dir)
+    open(os.path.join(roles_dir, "handoff-documenter.md"), "w").write("---\nname: handoff-documenter\n---\n")
+    env_d = dict(env_nocpd, AGENTS_DIR=roles_dir)
+    open(lessons, "w", encoding="utf-8").write(live_head)
+    head_line = [l for l in live_head.split(MARKER_TXT)[0].splitlines() if l.startswith("- ")][0]
+    rc, out, secs = run("subagent-doctrine.py", {"agent_type": "handoff-documenter"}, env_d)
+    o = contract("subagent-doctrine.py[custom]", rc, out, secs)
+    t = ctx(o)
+    check(((o or {}).get("hookSpecificOutput") or {}).get("hookEventName") == "SubagentStart" and head_line in t
+          and "Team standing doctrine for handoff-documenter" in t,
+          "custom role gets the LESSONS head as its own SubagentStart field")
+    rc, out, secs = run("subagent-doctrine.py", {"agent_type": "plugin-x:handoff-documenter"}, env_d)
+    check(head_line in ctx(json.loads(out)) if out.strip() else False, "plugin-prefixed custom role gets doctrine")
+    for role in ("Explore", "workflow-subagent", "general-purpose", "../handoff-documenter", ""):
+        rc, out, secs = run("subagent-doctrine.py", {"agent_type": role}, env_d)
+        contract("subagent-doctrine.py[%s]" % (role or "empty"), rc, out, secs)
+        check(out.strip() == "", "no doctrine for built-in/invalid role %r" % role)
     check(heads_before == live_heads(), "live team-memory / agents / agent-memory git HEADs unchanged")
 
     # --- SubagentStart: role memory loader against a COPY of agent-memory

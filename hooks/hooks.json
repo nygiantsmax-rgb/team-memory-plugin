@@ -38,6 +38,11 @@
             "type": "command",
             "command": "py \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent-memory.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "py \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent-doctrine.py\"",
+            "timeout": 10
           }
         ]
       }

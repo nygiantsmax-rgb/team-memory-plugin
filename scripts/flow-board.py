@@ -36,6 +36,7 @@ def ensure_header(path, project):
         _paths.assert_in_claude(path)
         with open(path, "w", encoding="utf-8") as f:
             f.write(HEADER % project)
+        _paths.note_write(path)
 
 
 def main():
@@ -57,6 +58,8 @@ def main():
             try:
                 _paths.assert_in_claude(arch)
                 os.replace(path, arch)
+                _paths.note_write(path)
+                _paths.note_write(arch)
             except (OSError, ValueError):
                 pass
         ensure_header(path, project)
@@ -70,6 +73,7 @@ def main():
             _paths.assert_in_claude(path)
             with open(path, "a", encoding="utf-8") as f:   # atomic append
                 f.write(line)
+            _paths.note_write(path)
             print("noted to flow board (%s)" % os.path.basename(_paths.project_dir(project)))
         except (OSError, ValueError) as e:
             sys.stderr.write("flow-board note failed: %s\n" % e)

@@ -225,6 +225,7 @@ def write_scorecard(base, text):
     _paths.assert_in_claude(path)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text.encode("ascii", "ignore").decode("ascii"))
+    _paths.note_write(path)
     return path
 
 

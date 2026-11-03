@@ -18,8 +18,10 @@ Port of rollup-runlog.ps1 plus the step-3 machinery:
   DIVIDER appends go to EOF below '=== CANDIDATES ===', else below the AUTO-APPENDED marker,
           else the divider is appended first. Nothing is ever written above the curated part.
   CAP     tail blocks capped at CAP per file; the oldest move to <stem>-archive.md.
-  DAILY   at most once per day, git add/commit in team-memory, ~/.claude/agents and
-          ~/.claude/agent-memory when they are repos and something changed (10s timeout each).
+  DAILY   at most once per day, commit ONLY hook-written paths in team-memory (registry
+          state/hook-writes.txt, plus state/); skipped while any other file there is unsaved,
+          or a curated HEAD was hand-edited. agents/ and agent-memory/ are warn-only (the
+          banner names unsaved files). 10s timeout per git call.
 Routing: a 'domain:' line -> that project's knowledge board; otherwise LESSONS.md.
 Bulletproof: always exit 0, no output, never blocks a turn.
 """
@@ -86,6 +88,7 @@ def write_atomic(path, text, bom=False):
     with open(tmp, "wb") as fh:
         fh.write((b"\xef\xbb\xbf" if bom else b"") + payload)
     os.replace(tmp, path)
+    _paths.note_write(path)
 
 
 def nl_of(text):
@@ -382,6 +385,8 @@ def process(path, rows, ts):
     os.makedirs(processed, exist_ok=True)
     dest = _paths.assert_in_claude(os.path.join(processed, "%s__%s.md" % (base, datetime.now().strftime("%Y%m%d%H%M%S"))))
     os.replace(path, dest)
+    _paths.note_write(path)   # the inbox file's removal is a hook write too
+    _paths.note_write(dest)
 
 
 # ---------------------------------------------------------------- daily commit
@@ -390,25 +395,102 @@ def _git(repo, *args):
                           timeout=GIT_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _dirty(repo):
+    """Repo-relative paths with unsaved changes (untracked files listed individually)."""
+    p = _git(repo, "status", "--porcelain", "-z", "-uall")
+    if p.returncode != 0:
+        return None
+    out, parts, i = [], p.stdout.split("\0"), 0
+    while i < len(parts):
+        e = parts[i]
+        if len(e) > 3:
+            code, path = e[:2], e[3:]
+            if code[0] in "RC":   # rename/copy: the next field is the old path
+                i += 1
+            if "__pycache__" not in path:
+                out.append(path)
+        i += 1
+    return out
+
+
+def _head_unchanged(repo, relpath):
+    """For files with a curated HEAD (LESSONS.md, boards): True when the text above the
+    divider/marker matches the last commit, i.e. the hooks only appended below it."""
+    try:
+        old = _git(repo, "show", "HEAD:" + relpath).stdout
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    new, _bom = read_raw(os.path.join(repo, relpath))
+    if new is None:
+        return False
+    if not old:
+        return True   # a board the rollup created this period: nothing curated yet
+    co, cn = split_point(old), split_point(new)
+    if co is None or cn is None:
+        return old.replace("\r\n", "\n") == new.replace("\r\n", "\n")
+    return old[:co].replace("\r\n", "\n").strip() == new[:cn].replace("\r\n", "\n").strip()
+
+
+def _split_file(relpath):
+    r = relpath.replace("\\", "/")
+    return r == "LESSONS.md" or (r.startswith("projects/") and r.endswith("/knowledge/KNOWLEDGE_BOARD.md"))
+
+
+def daily_status():
+    """{repo: {"machine": [...], "other": [...]}} for team-memory (hook-written vs everything
+    else) and, warn-only, agents/ and agent-memory/ (every change there is a hand edit).
+    Shared with hook-status.py so the startup banner names the same blocking files."""
+    status = {}
+    written = _paths.hook_written()
+    try:
+        d = _dirty(_paths.ROOT) if os.path.isdir(os.path.join(_paths.ROOT, ".git")) else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        d = None
+    if d is not None:
+        machine, other = [], []
+        for rp in d:
+            ap = os.path.normcase(os.path.abspath(os.path.join(_paths.ROOT, rp)))
+            is_hook = rp.replace("\\", "/").startswith("state/") or ap in written
+            if is_hook and _split_file(rp) and not _head_unchanged(_paths.ROOT, rp):
+                is_hook = False   # hooks appended, but the curated HEAD was also hand-edited
+            (machine if is_hook else other).append(rp)
+        status[_paths.ROOT] = {"machine": machine, "other": other}
+    for repo in (AGENTS_DIR, AGENT_MEMORY):
+        try:
+            if os.path.isdir(os.path.join(repo, ".git")):
+                d = _dirty(repo)
+                if d is not None:
+                    status[repo] = {"machine": [], "other": d}
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            continue
+    return status
+
+
 def daily_commit():
+    """Once per day: commit ONLY hook-written paths in team-memory, and only when no other file
+    there is unsaved (otherwise skip and retry next Stop; the banner names the files).
+    agents/ and agent-memory/ are never auto-committed: warn only."""
     today = datetime.now().strftime("%Y-%m-%d")
     try:
         if open(DAILY, encoding="utf-8").read().strip() == today:
             return
     except OSError:
         pass
-    for repo in (_paths.ROOT, AGENTS_DIR, AGENT_MEMORY):
-        try:
-            if not os.path.isdir(os.path.join(repo, ".git")):
-                continue
-            _git(repo, "add", "-A")
-            if _git(repo, "diff", "--cached", "--quiet").returncode == 1:
-                _git(repo, "commit", "-q", "-m", "daily memory snapshot %s (rollup-runlog)" % today)
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            continue  # a stuck or missing git never blocks the Stop hook
+    st = daily_status().get(_paths.ROOT)
+    if st is None or st["other"]:
+        return    # hand edits pending (or not a repo): never bundle; retry next Stop
     try:
+        if st["machine"]:
+            for i in range(0, len(st["machine"]), 50):
+                _git(_paths.ROOT, "add", "-A", "--", *st["machine"][i:i + 50])
+            if _git(_paths.ROOT, "diff", "--cached", "--quiet").returncode == 1:
+                _git(_paths.ROOT, "commit", "-q", "-m", "daily memory snapshot %s (hook-written files only)" % today)
+            # keep registry entries whose files are still dirty (written after the status call)
+            still = {os.path.normcase(os.path.abspath(os.path.join(_paths.ROOT, p))) for p in (_dirty(_paths.ROOT) or [])}
+            keep = [p for p in _paths.hook_written() if p in still]
+            write_atomic(_paths.HOOK_WRITES, "".join(p + "\n" for p in keep))
         write_atomic(DAILY, today + "\n")
-    except (OSError, ValueError):
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         pass
 
 

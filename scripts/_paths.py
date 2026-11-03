@@ -211,6 +211,28 @@ def not_loaded_line(dropped, limit=12):
     return "Not loaded (read the file): " + "; ".join(shown) + (" (+%d more)" % more if more else "")
 
 
+HOOK_WRITES = state("hook-writes.txt")
+
+
+def note_write(path):
+    """Record that a memory HOOK wrote `path`. The daily save commits only hook-written paths
+    (plus state/), so a hand edit can never be bundled into a 'daily memory snapshot'."""
+    try:
+        ensure_state_dir()
+        with open(HOOK_WRITES, "a", encoding="utf-8") as fh:
+            fh.write(os.path.abspath(path) + "\n")
+    except OSError:
+        pass
+
+
+def hook_written():
+    try:
+        with open(HOOK_WRITES, encoding="utf-8") as fh:
+            return {os.path.normcase(l.strip()) for l in fh if l.strip()}
+    except OSError:
+        return set()
+
+
 def assert_in_claude(path):
     """Write guard: refuse any output path outside the safe zone. Safe = under the team-memory
     ROOT (covers a TEAM_MEMORY_DIR test override) OR under ~/.claude. A project repo path is

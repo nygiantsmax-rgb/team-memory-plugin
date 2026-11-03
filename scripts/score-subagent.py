@@ -348,6 +348,7 @@ def main():
                 f.write(json.dumps({"kind": "phantom", "agent_id": agent_id,
                                     "ts": datetime.now().isoformat(timespec="seconds"),
                                     "session_id": session_id}) + "\n")
+            _paths.note_write(runs)
         except (OSError, ValueError):
             pass
         return
@@ -404,6 +405,7 @@ def main():
         record["nudged"] = bool(new_flags)
         with open(runs, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
+        _paths.note_write(runs)
     except (OSError, ValueError):
         return
 

@@ -135,6 +135,7 @@ def dedup_file(path):
     try:
         _paths.assert_in_claude(path)
         write_raw(path, new, bom)
+        _paths.note_write(path)
     except (OSError, ValueError):
         return 0
     return removed
@@ -279,6 +280,7 @@ def write_consolidation(candidates, llm_text):
         _paths.assert_in_claude(CONSOLIDATION)
         with open(CONSOLIDATION, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
+        _paths.note_write(CONSOLIDATION)
     except (OSError, ValueError):
         pass
 

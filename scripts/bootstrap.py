@@ -56,6 +56,7 @@ def seed_config():
         dst = _paths.assert_in_claude(_paths.config(name))
         if not os.path.exists(dst):
             shutil.copyfile(os.path.join(DEFAULTS, name), dst)
+            _paths.note_write(dst)
             made.append("config/" + name)
     return made
 
@@ -79,8 +80,10 @@ def write_shims():
             bak = os.path.join(bak_dir, tool)
             if not os.path.exists(bak):
                 shutil.copy2(dst, bak)
+                _paths.note_write(bak)
         with open(dst, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(want)
+        _paths.note_write(dst)
         made.append("bin/" + tool)
     return made
 
