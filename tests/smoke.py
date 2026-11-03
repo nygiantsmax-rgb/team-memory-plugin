@@ -34,17 +34,39 @@ def check(cond, msg):
 
 
 def snapshot():
+    """path -> file bytes (content, not mtime), so a change can be classified afterwards."""
     snap = {}
     for root, _d, files in os.walk(LIVE):
-        if ".git" in root.split(os.sep):
+        if ".git" in root.split(os.sep) or "__pycache__" in root:
             continue
         for f in files:
             p = os.path.join(root, f)
             try:
-                snap[p] = os.stat(p).st_mtime_ns
+                with open(p, "rb") as fh:
+                    snap[p] = fh.read()
             except OSError:
                 pass
     return snap
+
+
+TEST_MARKERS = (b"smoke", b"unscoped-", b"phantom-smoke", b"real-smoke", b"sa-", b"jobs\\\\a6473093", b"jobs/a6473093")
+
+
+def classify_live_changes(before, after, nonce):
+    """Changes to the live tree during the run. EXTERNAL = an append-only change whose new bytes
+    carry no marker of this test (another session's hook appending, e.g. phantom rows in
+    _unscoped/runs.jsonl). LEAK = anything else: a rewrite, a shrink, a new file, a test marker."""
+    markers = TEST_MARKERS + (nonce.encode(),)
+    leaks, external = [], []
+    for p in set(before) | set(after):
+        a, b = before.get(p), after.get(p)
+        if a == b:
+            continue
+        if a is not None and b is not None and b.startswith(a) and not any(m in b[len(a):] for m in markers):
+            external.append(p)
+        else:
+            leaks.append(p)
+    return leaks, external
 
 
 LIVE_AM = os.path.join(os.path.expanduser("~"), ".claude", "agent-memory")
@@ -767,9 +789,17 @@ def main():
     am_after = am_snapshot()
     check(am_after == am_before, "live agent-memory untouched")
     after = snapshot()
-    changed = [k for k in before if after.get(k) != before[k]]
-    added = [k for k in after if k not in before]
-    check(not changed and not added, "live team-memory untouched (changed=%s added=%s)" % (changed[:2], added[:2]))
+    leaks, external = classify_live_changes(before, after, NONCE)
+    if external:
+        print("INFO  live files appended by OTHER sessions during the run (not this test): %s"
+              % [os.path.relpath(p, LIVE) for p in external][:4])
+    check(not leaks, "live team-memory untouched by this test (leaks=%s)" % [os.path.relpath(p, LIVE) for p in leaks][:3])
+    # anti-vacuity: the classifier must flag a rewrite and a marker-bearing append as leaks
+    probe = {"x": b"abc"}
+    check(classify_live_changes(probe, {"x": b"abX"}, NONCE)[0] == ["x"]
+          and classify_live_changes(probe, {"x": b"abc" + NONCE.encode()}, NONCE)[0] == ["x"]
+          and classify_live_changes(probe, {"x": b"abc{\"kind\": \"phantom\"}"}, NONCE)[1] == ["x"],
+          "leak classifier: rewrite and marker-append are leaks, a foreign append is external")
 
     print("\n%d failure(s)" % len(FAILS))
     return 1 if FAILS else 0
