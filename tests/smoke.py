@@ -44,6 +44,18 @@ def snapshot():
     return snap
 
 
+LIVE_AM = os.path.join(os.path.expanduser("~"), ".claude", "agent-memory")
+
+
+def am_snapshot():
+    out = {}
+    for root, _d, files in os.walk(LIVE_AM):
+        for f in files:
+            p = os.path.join(root, f)
+            out[p] = os.stat(p).st_mtime_ns
+    return out
+
+
 def run(script, payload, env):
     if script.endswith(".ps1"):
         cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(SCRIPTS, script)]
@@ -94,6 +106,7 @@ def main():
         shutil.rmtree(scratch)
     shutil.copytree(LIVE, tm, ignore=shutil.ignore_patterns("__pycache__", ".git"))
     before = snapshot()
+    am_before = am_snapshot()
     for name, key in (("monitor-config.json", "llm_judge"), ("consolidate-config.json", "llm_consolidate")):
         p = os.path.join(tm, "config", name)
         d = json.load(open(p, encoding="utf-8-sig"))
@@ -219,7 +232,48 @@ def main():
                        capture_output=True, env=env)
     check(p.returncode == 0, "rollup-scorecard --self-test passes")
 
+    # --- SubagentStart: role memory loader against a COPY of agent-memory
+    am = os.path.join(scratch, "agent-memory")
+    shutil.copytree(LIVE_AM, am)
+    env_am = dict(env, AGENT_MEMORY_DIR=am)
+    with open(os.path.join(am, "handoff-documenter", "MEMORY.md"), "a", encoding="utf-8") as fh:
+        fh.write("\nSmoke canary: %s\n" % UNI)
+    sa = lambda role: {"cwd": CWD, "hook_event_name": "SubagentStart", "agent_type": role,
+                       "agent_id": "sa-" + role, "session_id": "smoke-session"}
+    rc, out, secs = run("subagent-memory.py", sa("handoff-documenter"), env_am)
+    t = ctx(contract("subagent-memory.py[handoff-documenter]", rc, out, secs))
+    check(((json.loads(out) if out.strip() else {}).get("hookSpecificOutput") or {}).get("hookEventName") == "SubagentStart",
+          "role memory emitted as SubagentStart additionalContext")
+    check(UNI in t and "### MEMORY.md" in t, "custom role: MEMORY.md loaded first, non-ASCII intact")
+    check("Not loaded" not in t, "within-budget role: no Not loaded footer")
+    rc, out, secs = run("subagent-memory.py", sa("plugin-x:handoff-documenter"), env_am)
+    check(UNI in ctx(json.loads(out)) if out.strip() else False, "plugin-prefixed agent_type resolves to the role")
+    rc, out, secs = run("subagent-memory.py", sa("domain-reviewer"), env_am)
+    obj = contract("subagent-memory.py[domain-reviewer over-budget]", rc, out, secs)
+    t = ctx(obj)
+    check("[Not loaded - read on demand in" in t, "over-budget role: Not loaded footer present")
+    check(len(t) < FIELD_CAP, "over-budget role: output %d < %d" % (len(t), FIELD_CAP))
+    dr = os.path.join(am, "domain-reviewer")
+    src = "\n".join(open(os.path.join(dr, n), encoding="utf-8-sig").read() for n in os.listdir(dr) if n.endswith(".md"))
+    blocks = [b.split("\n", 1)[1] for b in t.split("\n\n### ")[1:] if "\n" in b]
+    check(len(blocks) >= 2, "over-budget role: several files loaded (%d)" % len(blocks))
+    check(all(all(c.strip() in src for c in b.split("[Not loaded")[0].split("\n\n") if c.strip()) for b in blocks),
+          "over-budget role: every kept chunk is whole (no mid-text cut)")
+    for role in ("Explore", "workflow-subagent", "../etc", ""):
+        rc, out, secs = run("subagent-memory.py", sa(role), env_am)
+        contract("subagent-memory.py[%s]" % (role or "empty"), rc, out, secs)
+        check(out.strip() == "", "no-folder/invalid role %r: no output" % role)
+        if role == "workflow-subagent":
+            check(secs < 0.5, "no-folder path (workflow-subagent) < 0.5s (took %.2fs)" % secs)
+    lg = open(os.path.join(tm, "state", "subagent-memory.log"), encoding="utf-8").read().splitlines()
+    check(len(lg) == 7 and "role=domain-reviewer" in "\n".join(lg) and "dropped=-" in lg[0],
+          "one log line per spawn with role/chars/dropped (%d lines)" % len(lg))
+    check(any("role=domain-reviewer" in l and "dropped=-" not in l for l in lg),
+          "log names dropped files for the over-budget role")
+
     # --- live untouched
+    am_after = am_snapshot()
+    check(am_after == am_before, "live agent-memory untouched")
     after = snapshot()
     changed = [k for k in before if after.get(k) != before[k]]
     added = [k for k in after if k not in before]

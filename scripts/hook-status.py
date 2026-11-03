@@ -28,6 +28,7 @@ EXPECTED = [
     ("SessionStart", "consolidate-memory", "consolidate"),
     ("SessionStart", "inject-lessons", "inject-lessons"),
     ("SessionStart", "inject-knowledge", "inject-knowledge"),
+    ("SubagentStart", "subagent-memory", "role-memory"),
     ("SubagentStop", "score-subagent", "monitor"),
     ("Stop", "rollup-runlog", "rollup-runlog"),
     ("Stop", "rollup-scorecard", "rollup-scorecard"),
@@ -105,6 +106,33 @@ def budgets(cwd):
     return "   ".join(out)
 
 
+def over_budget_roles():
+    """Role memory folders whose *.md total exceeds the SubagentStart budget (9k)."""
+    try:
+        sm = _module("subagent-memory.py")
+        root, budget = sm.AGENT_MEMORY, sm.BUDGET
+    except Exception:
+        return []
+    out = []
+    try:
+        for role in sorted(os.listdir(root)):
+            d = os.path.join(root, role)
+            if not os.path.isdir(d):
+                continue
+            total = 0
+            for n in os.listdir(d):
+                if n.endswith(".md"):
+                    try:
+                        total += len(open(os.path.join(d, n), encoding="utf-8-sig").read())
+                    except OSError:
+                        pass
+            if total > budget:
+                out.append("%s %.1fk" % (role, total / 1000.0))
+    except OSError:
+        pass
+    return out
+
+
 def flag(path, key):
     return bool(_load(path).get(key))
 
@@ -129,12 +157,16 @@ def main():
         "  (%s, scripts at %s)" % ("team-memory plugin" if FROM_PLUGIN else "settings.json wiring", BIN),
         "  READ     inject-lessons [%s]  inject-knowledge [%s]  consolidate [%s]" % (
             st["inject-lessons"], st["inject-knowledge"], st["consolidate"]),
-        "  MONITOR  score-subagent [%s]   (LLM judge: %s)" % (st["monitor"], judge),
+        "  MONITOR  subagent-memory [%s]  score-subagent [%s]   (LLM judge: %s)" % (
+            st["role-memory"], st["monitor"], judge),
         "  WRITE    rollup-runlog [%s]    rollup-scorecard [%s]   (dream: %s)" % (
             st["rollup-runlog"], st["rollup-scorecard"], dream),
         "  INJECTED %s" % budgets(cwd),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
+    over = over_budget_roles()
+    if over:
+        lines.append("  WARNING  role memory over 9k (partly loaded; curator should trim): %s" % ", ".join(over))
     doubled = sorted(label for label, s in st.items() if s == "DOUBLE")
     if doubled:
         lines.append("  WARNING  wired TWICE (plugin + settings.json): %s -- remove the settings.json "
