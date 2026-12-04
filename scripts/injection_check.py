@@ -124,7 +124,10 @@ def run(board_builder=None, role_builder=None):
     # ROLES
     roles = sorted(os.path.splitext(n)[0] for n in os.listdir(os.path.join(_paths.CLAUDE, "agents"))
                    if n.endswith(".md")) if os.path.isdir(os.path.join(_paths.CLAUDE, "agents")) else []
-    roles = [r for r in roles if os.path.isdir(os.path.join(sm.AGENT_MEMORY, r))]
+    no_folder = [r for r in roles if not os.path.isdir(os.path.join(sm.AGENT_MEMORY, r))]
+    if no_folder:  # such a role silently gets no memory: report it, never shrink the count quietly
+        fails.append("role(s) with no agent-memory folder (would get no role memory): %s" % ", ".join(no_folder))
+    roles = [r for r in roles if r not in no_folder]
     nroles, pend, approved = 0, 0, "none"
     try:
         gate = sm.approved_commit()

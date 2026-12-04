@@ -42,10 +42,18 @@ if ($Setup) {
     [IO.File]::WriteAllText((Join-Path $GnuPgHome 'gpg-agent.conf'), "default-cache-ttl 0`nmax-cache-ttl 0`n")
     $env:GNUPGHOME = Get-MsysHome $GnuPgHome
     Write-Output "Generating the approval key in $GnuPgHome - a dialog will ask for a NEW passphrase."
-    & $gpg --quick-gen-key $Uid ed25519 sign never
-    $fpr = (& $gpg --batch --with-colons --list-secret-keys $Uid | Where-Object { $_ -like 'fpr:*' } |
-            Select-Object -First 1).Split(':')[9]
+    # --batch: no "Continue? (y/N)" console prompt (there may be no TTY). With no --passphrase
+    # option, the agent still asks for the passphrase through the pinentry dialog.
+    & $gpg --batch --quick-gen-key $Uid ed25519 sign never
+    $fprLine = & $gpg --batch --with-colons --list-secret-keys $Uid | Where-Object { $_ -like 'fpr:*' } | Select-Object -First 1
+    $fpr = if ($fprLine) { $fprLine.Split(':')[9] } else { '' }
     if (-not $fpr -or $fpr.Length -ne 40) { Write-Output 'FAIL key generation did not produce a fingerprint'; exit 1 }
+    # the key MUST be passphrase-protected: an empty passphrase must not sign
+    'probe' | & $gpg --batch --pinentry-mode loopback --passphrase '' --local-user $fpr --clearsign 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Output "FAIL the new key $fpr signs with an EMPTY passphrase; delete $GnuPgHome and run -Setup again, entering a passphrase"
+        exit 1
+    }
     $cfg = [ordered]@{ gnupghome = ($GnuPgHome -replace '\\', '/'); fingerprint = $fpr }
     [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json))
     Write-Output "OK approval key $fpr pinned in $cfgPath"
@@ -61,9 +69,11 @@ if ($Status -or $Approve) {
     $last = $log | Where-Object { $f = $_.Split("`t"); ($f[1] -eq 'G' -or $f[1] -eq 'U') -and ($f[2] -eq $cfg.fingerprint -or $f[3] -eq $cfg.fingerprint) } |
             Select-Object -First 1
     Write-Output ("Last approved commit: " + $(if ($last) { $last.Split("`t")[0].Substring(0, 8) + '  ' + $last.Split("`t")[4] } else { 'NONE (no role memory is injected)' }))
-    Write-Output 'Pending (not injected until approved):'
+    Write-Output 'Pending (not injected until approved) - FULL diff, new files included:'
     & git -C $am status --short
-    if ($last) { & git -C $am diff --stat $last.Split("`t")[0] }
+    & git -C $am add -A --intent-to-add   # untracked files show up in the diff below
+    $base = if ($last) { $last.Split("`t")[0] } else { '4b825dc642cb6eb9a060e54bf8d69288fbee4904' }  # empty tree
+    & git -C $am --no-pager diff $base
 }
 
 if ($Approve) {

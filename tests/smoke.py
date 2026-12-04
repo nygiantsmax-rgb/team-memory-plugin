@@ -8,6 +8,7 @@ budget cut at section boundaries, zero-## fallback, phantom row, real row, non-A
 scorecard excludes phantoms.
 Usage: py tests/smoke.py <scratch-dir>      Exit 0 = all pass, 1 = any failure.
 """
+import atexit
 import json
 import os
 import re
@@ -90,9 +91,24 @@ def _gpg_env(home):
     return dict(os.environ, GNUPGHOME=h)
 
 
+GPGCONF = os.path.join(os.path.dirname(GPG), "gpgconf.exe")
+_HOMES = set()
+
+
+def _cleanup_homes():
+    """Each scratch GNUPGHOME starts its own gpg-agent: kill it and remove the home (no leftovers)."""
+    for h in _HOMES:
+        subprocess.run([GPGCONF, "--kill", "gpg-agent"], env=_gpg_env(h), capture_output=True)
+        shutil.rmtree(h, ignore_errors=True)
+
+
+atexit.register(_cleanup_homes)
+
+
 def make_key(home, uid):
     """Throwaway passphrase-less ed25519 signing key in a scratch GNUPGHOME; returns its fingerprint."""
     os.makedirs(home, exist_ok=True)
+    _HOMES.add(home)
     env = _gpg_env(home)
     p = subprocess.run([GPG, "--batch", "--passphrase", "", "--quick-gen-key", uid, "ed25519", "sign", "never"],
                        env=env, capture_output=True, text=True)
@@ -806,7 +822,8 @@ def main():
     rc, out, secs = run("subagent-memory.py", sa("smoke-big"), env_am)
     obj = contract("subagent-memory.py[smoke-big over-budget]", rc, out, secs)
     t = ctx(obj)
-    check("[Not loaded - read on demand in" in t, "over-budget role: Not loaded footer present")
+    check("[Not loaded (budget) - read the APPROVED copy" in t and "show " in t,
+          "over-budget role: Not loaded footer points at the approved commit, not the working tree")
     check(len(t) < FIELD_CAP, "over-budget role: output %d < %d" % (len(t), FIELD_CAP))
     dr = big
     src = "\n".join(open(os.path.join(dr, n), encoding="utf-8-sig").read() for n in os.listdir(dr) if n.endswith(".md"))
@@ -843,7 +860,7 @@ def main():
     with open(hd, "a", encoding="utf-8") as fh:
         fh.write("\nUNCOMMITTED-%s\n" % NONCE)
     t = gate()
-    check(UNI in t and "UNCOMMITTED-" not in t and "changed since the last approved commit" in t,
+    check(UNI in t and "UNCOMMITTED-" not in t and "pending user approval" in t,
           "gate: uncommitted edit not injected; approved text still is; footer counts it pending")
     am_commit(am, None, None, "smoke: unsigned commit")  # unsigned, author = whatever git config says
     t = gate()
@@ -858,8 +875,19 @@ def main():
     check(UNI in t, "gate: a repo-local gpg.program cannot swap the verifier (command line pins it)")
     am_commit(am, gnupg, fpr_ok, "smoke: approve the pending edits")
     t = gate()
-    check("UNCOMMITTED-" in t and "OTHERKEY-" in t and "changed since" not in t,
+    check("UNCOMMITTED-" in t and "OTHERKEY-" in t and "pending user approval" not in t,
           "gate: after a pinned-key signed commit the edits load and nothing is pending")
+    # live-team fan-out: several SubagentStart hooks verify in ONE GNUPGHOME at once
+    t0 = time.perf_counter()
+    procs = [subprocess.Popen(["py", os.path.join(SCRIPTS, "subagent-memory.py")], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_am, cwd=CWD)
+             for _ in range(8)]
+    outs = [p.communicate(json.dumps(sa("handoff-documenter")).encode(), timeout=60)[0] for p in procs]
+    secs = time.perf_counter() - t0
+    heads = [ctx(json.loads(o)) if o.strip() else "" for o in outs]
+    check(all("approved commit" in h and "UNCOMMITTED-" in h and len(h) < FIELD_CAP for h in heads),
+          "gate: 8 concurrent spawns all get the approved memory (%d/8 ok, %.1fs total)"
+          % (sum("approved commit" in h for h in heads), secs))
     # mutation: pin a fingerprint no commit was signed with -> the same content must NOT load
     write_sign_cfg("0" * 40)
     t = gate()
@@ -903,6 +931,11 @@ def main():
     check("B2 True" in p.stdout, "injection_check: a board that cannot be built is a FAIL, not a skip")
     check("B3 True" in p.stdout, "injection_check mutation: a role carrying another role's memory -> LEAK FAIL"
           + ("" if "B3 True" in p.stdout else " (%s)" % (p.stdout + p.stderr)[-200:]))
+    os.rename(os.path.join(am, "advisor"), os.path.join(am, "advisor-moved"))
+    p = subprocess.run(["py", ic], env=env_am, capture_output=True, text=True, cwd=CWD)
+    os.rename(os.path.join(am, "advisor-moved"), os.path.join(am, "advisor"))
+    check(p.returncode == 1 and "no agent-memory folder (would get no role memory): advisor" in p.stdout,
+          "injection_check: a role with no memory folder is a FAIL, not a quietly smaller count")
     os.remove(sign_cfg)
     p = subprocess.run(["py", ic], env=env_am, capture_output=True, text=True, cwd=CWD)
     check(p.returncode == 1 and "FAIL  role memory gate: approval gate not configured" in p.stdout,
