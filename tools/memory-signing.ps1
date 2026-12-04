@@ -5,7 +5,8 @@
 #   -Repo agent-memory (default)  role memory            (subagent-memory.py)
 #   -Repo team-memory             LESSONS.md head        (inject-lessons.py, subagent-doctrine.py)
 #                                 projects\*\knowledge   (inject-knowledge.py)
-# In team-memory only LESSONS.md and projects\*\knowledge\*.md are shown and staged; anything
+# In team-memory only LESSONS.md, projects\*\knowledge\*.md and the pin config\memory-signing.json
+# are shown and staged; anything
 # else already staged there makes -Approve refuse (an approval never signs unrelated changes).
 # This script makes the key and signs approvals.
 #
@@ -32,8 +33,10 @@ $ErrorActionPreference = 'Stop'
 $gpg = 'C:\Program Files\Git\usr\bin\gpg.exe'
 if (-not (Test-Path -LiteralPath $gpg)) { Write-Output "FAIL Git for Windows gpg not found at $gpg"; exit 1 }
 $am = if ($Repo -eq 'team-memory') { $TeamMemory } else { $AgentMemory }
-# what the injectors read; empty = the whole repo (agent-memory)
-$spec = if ($Repo -eq 'team-memory') { @('LESSONS.md', ':(glob)projects/*/knowledge/*.md') } else { @() }
+# what the injectors read, plus the pin itself (so the first approval commits the config that -Setup
+# wrote: an untracked file would block the rollup's daily save, and a tracked pin makes any later
+# rewrite of it visible as an unsaved change); empty = the whole repo (agent-memory)
+$spec = if ($Repo -eq 'team-memory') { @('LESSONS.md', ':(glob)projects/*/knowledge/*.md', 'config/memory-signing.json') } else { @() }
 $cfgPath = $Config
 
 function Get-MsysHome([string]$p) { $h = $p -replace '\\', '/'; return '/' + $h.Substring(0, 1).ToLower() + $h.Substring(2) }
@@ -94,7 +97,7 @@ if ($Status -or $Approve) {
 if ($Approve) {
     if (-not $Message) { Write-Output 'FAIL -Approve needs -Message'; exit 1 }
     if ($Repo -eq 'team-memory') {
-        $other = & git -C $am diff --cached --name-only -- . ':(exclude)LESSONS.md' ':(exclude,glob)projects/*/knowledge/*.md'
+        $other = & git -C $am diff --cached --name-only -- . ':(exclude)LESSONS.md' ':(exclude,glob)projects/*/knowledge/*.md' ':(exclude)config/memory-signing.json'
         if ($other) { Write-Output "FAIL team-memory has other staged changes; commit or unstage them first: $($other -join ', ')"; exit 1 }
     }
     & git -C $am add -A -- @spec

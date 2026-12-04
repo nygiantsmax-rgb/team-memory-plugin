@@ -12,15 +12,31 @@ Windows-oriented: hooks call the `py` launcher and `powershell.exe`.
 | Event | Script | Effect |
 |---|---|---|
 | SessionStart | `bootstrap.py` | seeds `config/` from `defaults/config/` if a file is missing (never overwrites); refreshes CLI shims in `team-memory/bin/` |
-| SessionStart | `hook-status.py` | startup banner; flags `DOUBLE` if a hook is also wired in `settings.json` |
-| SessionStart | `consolidate-memory.py` | recurring-fact promotion queue -> `CONSOLIDATION.md` (optional LLM pass) |
-| SessionStart | `inject-lessons.ps1` | injects the curated `LESSONS.md` head + a `domains/` filename manifest |
-| SessionStart | `inject-knowledge.py` | injects the cwd project's `knowledge/*.md` (6000-char cap) |
-| SubagentStop | `score-subagent.py` | appends to `projects/<slug>/runs.jsonl`; optional LLM judge |
+| SessionStart | `hook-status.py` | startup banner; flags `DOUBLE` if a hook is also wired in `settings.json`; `CHECK` line from `injection_check.py` (no LLM) |
+| SessionStart | `consolidate-memory.py` | recurring-fact promotion queue -> `CONSOLIDATION.md` (LLM pass off by default since 2026-12-03) |
+| SessionStart | `inject-lessons.py` | injects the APPROVED `LESSONS.md` head + a `domains/` filename manifest |
+| SessionStart | `inject-knowledge.py` | injects the cwd project's APPROVED board HEADs (5000-char budget) |
+| SubagentStart | `subagent-memory.py` / `subagent-doctrine.py` | the spawned role's APPROVED memory / the approved doctrine |
+| SubagentStop | `score-subagent.py` | appends to `projects/<slug>/runs.jsonl` with per-spawn token totals; flags `non-hub-message` (LLM judge off by default) |
 | Stop | `rollup-runlog.ps1` | inbox run-logs -> `RESUME.md`, `LESSONS.md` tail, knowledge board |
 | Stop | `rollup-scorecard.py` | `runs.jsonl` -> `SCORECARD.md` |
 
 The `team-memory` skill tells the model how to log lessons and use the flow board.
+
+### Approval gate (v2.1.0)
+
+Everything injected comes from the newest commit signed by the approval key pinned in
+`team-memory/config/memory-signing.json` (`scripts/gate.py`), never from the working tree. Role
+memory comes from the `agent-memory` repo; the `LESSONS.md` head and board HEADs come from the
+`team-memory` repo. Unsigned, other-key and uncommitted edits are named as pending and not loaded.
+With no approved commit, a hook injects a one-line `NOT loaded` notice instead (fail closed), and
+the banner shows `CHECK FAILED`.
+
+```powershell
+tools\memory-signing.ps1 -Setup -Uid "Name <email>"     # once: dedicated GNUPGHOME, ttl 0, ed25519 key
+tools\memory-signing.ps1 -Status  [-Repo team-memory]   # full diff of what is pending
+tools\memory-signing.ps1 -Approve [-Repo team-memory] -Message "..."   # passphrase dialog = approval
+```
 
 ## Why shims
 
@@ -52,7 +68,8 @@ marketplace on LIVE, an uncommitted edit in DEV did not reach a new session.
 1. Edit and commit in DEV; `py tests\smoke.py <scratch>` passes.
 2. Bump `version` in `.claude-plugin\plugin.json` and commit (DEV must be clean).
 3. From DEV: `powershell -File tools\deploy-plugin.ps1`. It refuses on a dirty DEV, an un-bumped
-   version or a failing smoke run. It then pushes, fast-forwards LIVE to that commit (refusing if
+   version, a failing smoke run, or DEV's `injection_check.py` failing against the LIVE data
+   (for example, no signed approval yet in either repo). It then pushes, fast-forwards LIVE to that commit (refusing if
    LIVE was edited or diverged), runs `claude plugin update`, checks the install record, checks a
    fresh session runs hooks from LIVE, runs the canary, and tags the commit `deploy-YYYYMMDD-N`
    (pushed to GitHub and fetched into LIVE).
