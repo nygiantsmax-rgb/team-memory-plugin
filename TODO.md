@@ -81,3 +81,16 @@
 - [x] Headless session: exactly 1 inject-knowledge.log line; Stop rollup processed the inbox; shims 3/3
 - [x] SubagentStart via plugin: canary PASS
 - [x] HANDOFF.md + domains/memory-system.md: wiring lives in the plugin
+
+## Token-cost audit (2026-12-03; rule: token cost per agent decides)
+Step 1 - measure
+- [x] 1A tokens injected at spawn per role: doctrine / role memory / board (no LLM)
+- [x] 1A double-load test: OFF arm NO CANARY (hook chars=0), ON arm PASS -> no double load
+- [x] 1B rank roles by total tokens + spawn count (transcripts); judge ~3.6M tok, 0 verdicts acted on
+- [x] 1C propose plain-vs-full comparison with cost estimate (do not run)
+- [x] Report bloat candidates (C:\Users\nygia\dev\team-memory-token-audit.md)
+Step 2 - fixes (deploy process; report token cost each adds)
+- [ ] 1 commit-gated role memory: inject committed version only, signature verified in the hook
+- [ ] 2 no-LLM startup check every launch + cross-project leak test in suite; finance-tracker folder; fail loud
+- [ ] 3 monthly canary
+- [ ] domains/memory-system.md updated
