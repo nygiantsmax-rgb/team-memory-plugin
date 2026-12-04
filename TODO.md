@@ -90,7 +90,9 @@ Step 1 - measure
 - [x] 1C propose plain-vs-full comparison with cost estimate (do not run)
 - [x] Report bloat candidates (C:\Users\nygia\dev\team-memory-token-audit.md)
 Step 2 - fixes (deploy process; report token cost each adds)
-- [ ] 1 commit-gated role memory: inject committed version only, signature verified in the hook
-- [ ] 2 no-LLM startup check every launch + cross-project leak test in suite; finance-tracker folder; fail loud
-- [ ] 3 monthly canary
-- [ ] domains/memory-system.md updated
+- [x] 1 commit-gated role memory built + smoke (8 gate checks, 6 seen red pre-gate); tools/memory-signing.ps1; ttl-0 measured
+- [ ] 1 BLOCKED on user: memory-signing.ps1 -Setup (passphrase dialog) + first -Approve
+- [x] 2 injection_check.py + banner CHECK line + smoke (3 mutations + unconfigured gate red); finance-tracker was never missing
+- [x] 3 canary run 2026-12-03 (pre-gate): PASS; canary.ps1 rewritten for the gate (runs at deploy)
+- [x] domains/memory-system.md updated (gate marked NOT DEPLOYED)
+- [ ] Merge signed-memory, bump 2.1.0, deploy-plugin.ps1 (after the first approval commit), flip doc status line
