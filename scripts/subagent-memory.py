@@ -73,27 +73,47 @@ def approved_commit():
     if not gpg:
         return None, "gpg not found"
     env = dict(os.environ, GNUPGHOME=_gnupghome(gpg, home))
-    p = _git(["-c", "gpg.program=" + gpg.replace("\\", "/"), "-c", "gpg.format=openpgp",
-              "log", "-n", str(SCAN), "--format=%H%x09%G?%x09%GF%x09%GP"], env)
-    for line in p.stdout.decode("utf-8", "replace").splitlines():
-        sha, st, gf, gp = (line.split("\t") + ["", "", "", ""])[:4]
+    shas = _git(["log", "-n", str(SCAN), "--format=%H"]).stdout.decode("ascii", "replace").split()
+    pin = ["-c", "gpg.program=" + gpg.replace("\\", "/"), "-c", "gpg.format=openpgp"]
+    for sha in shas:  # one signature check per commit, newest first: usually only HEAD is verified
+        p = _git(pin + ["log", "-n", "1", "--format=%G?%x09%GF%x09%GP", sha], env)
+        st, gf, gp = (p.stdout.decode("utf-8", "replace").strip().split("\t") + ["", "", ""])[:3]
         if st in ("G", "U") and fpr in (gf.strip().upper(), gp.strip().upper()):
             return sha, None
     return None, "no commit signed by the approval key in the newest %d" % SCAN
 
 
-def approved_files(role, sha):
-    """{name: text} for the role folder's *.md blobs AT the approved commit."""
-    out = {}
-    p = _git(["ls-tree", "%s:%s" % (sha, role)])
-    for line in p.stdout.decode("utf-8", "replace").splitlines():
-        meta, _tab, name = line.partition("\t")
-        if meta.split()[1:2] != ["blob"] or not name.endswith(".md"):
-            continue
-        b = _git(["show", "%s:%s/%s" % (sha, role, name)])
-        if b.returncode == 0:
-            out[name] = b.stdout.decode("utf-8-sig", "replace").replace("\r\n", "\n")
+def approved_tree(sha, prefix=None):
+    """{path: text} for *.md blobs at the approved commit (one ls-tree + one cat-file --batch)."""
+    args = ["ls-tree", "-r", "--full-tree", sha] + (["--", prefix + "/"] if prefix else [])
+    entries = []
+    for line in _git(args).stdout.decode("utf-8", "replace").splitlines():
+        meta, _tab, path = line.partition("\t")
+        f = meta.split()
+        if len(f) == 3 and f[1] == "blob" and path.endswith(".md"):
+            entries.append((f[2], path))
+    if not entries:
+        return {}
+    p = subprocess.run(["git", "-C", AGENT_MEMORY, "cat-file", "--batch"], capture_output=True,
+                       input="".join(b + "\n" for b, _p in entries).encode("ascii"), timeout=GIT_TIMEOUT,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    out, data, pos = {}, p.stdout, 0
+    for _blob, path in entries:
+        nl = data.find(b"\n", pos)
+        head = data[pos:nl].split()
+        if len(head) < 3 or head[1] != b"blob":
+            break
+        size = int(head[2])
+        out[path] = data[nl + 1:nl + 1 + size].decode("utf-8-sig", "replace").replace("\r\n", "\n")
+        pos = nl + 1 + size + 1
     return out
+
+
+def approved_files(role, sha, tree=None):
+    """{name: text} for the files directly in the role folder AT the approved commit."""
+    tree = approved_tree(sha, role) if tree is None else tree
+    pre = role + "/"
+    return {p[len(pre):]: t for p, t in tree.items() if p.startswith(pre) and "/" not in p[len(pre):]}
 
 
 def pending(role, sha):
@@ -119,20 +139,22 @@ def _head(text):
     return (text[:i] if i >= 0 else text).strip()
 
 
-def build(role):
-    """Returns (context or "", info). info = {dir, chars, dropped, files, approved, pending}."""
+def build(role, gate=None, tree=None):
+    """Returns (context or "", info). info = {dir, chars, dropped, files, approved, pending}.
+    gate = (sha, why) from approved_commit() and tree = approved_tree(sha) may be passed in
+    precomputed (injection_check builds all roles from one verification)."""
     d = os.path.join(AGENT_MEMORY, role)
     info = {"dir": d, "chars": 0, "dropped": [], "files": 0, "approved": None, "pending": 0}
     if not os.path.isdir(d):
         return "", info
-    sha, why = approved_commit()
+    sha, why = gate or approved_commit()
     if not sha:
         info["approved"] = "none"
         text = "[Role memory for %s NOT loaded: %s. Unapproved files are not trusted.]" % (role, why)
         info["chars"] = len(text)
         return text, info
     info["approved"] = sha[:8]
-    files = approved_files(role, sha)
+    files = approved_files(role, sha, tree)
     waiting = pending(role, sha)
     info["pending"] = len(waiting)
     # *-archive.md is moved-out craft: kept on disk for on-demand reading, never injected

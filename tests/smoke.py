@@ -869,6 +869,48 @@ def main():
     t = gate()
     check(UNI not in t and "approval gate not configured" in t, "gate: no config -> fail closed with notice")
     write_sign_cfg(fpr_ok)
+    # --- injection_check.py: no-LLM check run by the banner on every launch
+    ic = os.path.join(SCRIPTS, "injection_check.py")
+    t0 = time.perf_counter()
+    p = subprocess.run(["py", ic], env=env_am, capture_output=True, text=True, cwd=CWD)
+    secs = time.perf_counter() - t0
+    check(p.returncode == 0 and "OK    injection OK" in p.stdout and "13 roles isolated" in p.stdout
+          and "FAIL" not in p.stdout, "injection_check: real builders pass on the copy (%s)" % p.stdout.strip()[:160])
+    check(secs < 3.0, "injection_check runtime %.2fs < 3s" % secs)
+    probe = (
+        "import sys; sys.path.insert(0, %r); import injection_check as IC\n"
+        "ik = IC._module('inject-knowledge.py'); sm = IC._module('subagent-memory.py')\n"
+        "srcs = {p: ik.head_of(open(b, encoding='utf-8-sig').read()) for p, b in IC.board_sources().items()}\n"
+        "names = sorted(p for p in srcs if srcs[p].strip())\n"
+        "victim, donor = names[0], names[1]\n"
+        "real = lambda p: ik.build('', project=p)[0]\n"
+        "_ok, b1 = IC.run(board_builder=lambda p: real(p) + ('\\n' + srcs[donor] if p == victim else ''))\n"
+        "def boom(p):\n"
+        "    if p == victim: raise OSError('planted')\n"
+        "    return real(p)\n"
+        "_ok, b2 = IC.run(board_builder=boom)\n"
+        "gate = sm.approved_commit(); tree = sm.approved_tree(gate[0])\n"
+        "other = sm.approved_files('domain-reviewer', gate[0], tree)['MEMORY.md']\n"
+        "def leaky(r):\n"
+        "    t, i = sm.build(r, gate=gate, tree=tree)\n"
+        "    return (t + '\\n' + other if r == 'handoff-documenter' else t), i\n"
+        "_ok, b3 = IC.run(role_builder=leaky)\n"
+        "print('B1', any(l.startswith('LEAK board ' + victim) for l in b1))\n"
+        "print('B2', any(l.startswith('board %%s: build failed' %% victim) for l in b2))\n"
+        "print('B3', any(l.startswith('LEAK role handoff-documenter') for l in b3))\n" % SCRIPTS)
+    p = subprocess.run(["py", "-c", probe], env=env_am, capture_output=True, text=True, cwd=CWD)
+    check("B1 True" in p.stdout, "injection_check mutation: a board carrying another project's HEAD line -> LEAK FAIL")
+    check("B2 True" in p.stdout, "injection_check: a board that cannot be built is a FAIL, not a skip")
+    check("B3 True" in p.stdout, "injection_check mutation: a role carrying another role's memory -> LEAK FAIL"
+          + ("" if "B3 True" in p.stdout else " (%s)" % (p.stdout + p.stderr)[-200:]))
+    os.remove(sign_cfg)
+    p = subprocess.run(["py", ic], env=env_am, capture_output=True, text=True, cwd=CWD)
+    check(p.returncode == 1 and "FAIL  role memory gate: approval gate not configured" in p.stdout,
+          "injection_check: unconfigured gate is a loud FAIL")
+    write_sign_cfg(fpr_ok)
+    rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, env_am)
+    bm = json.loads(out).get("systemMessage", "") if out.strip() else ""
+    check("  CHECK    injection OK" in bm, "banner carries the CHECK line on every launch")
     lg2 = open(os.path.join(tm, "state", "subagent-memory.log"), encoding="utf-8").read().splitlines()
     check(any("approved=none" in l for l in lg2) and any("pending=1" in l for l in lg2),
           "log records approved commit and pending count")

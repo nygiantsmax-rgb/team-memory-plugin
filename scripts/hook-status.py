@@ -211,6 +211,18 @@ def main():
         "  BACKUP   %s" % backup_line(),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
+    try:  # no-LLM injection check every launch (injection_check.py); loud on any failure
+        ok, bad = _module("injection_check.py").run()
+    except Exception as e:  # noqa: BLE001 -- the banner must never die
+        ok, bad = None, ["injection check crashed: %s" % e]
+    if ok:
+        lines.insert(6, "  CHECK    " + ok)
+    else:
+        lines.insert(6, "  CHECK    FAILED (%d) -- see FAIL lines; run scripts/injection_check.py" % len(bad))
+        for b in bad[:6]:
+            lines.append("  FAIL     " + b)
+        if len(bad) > 6:
+            lines.append("  FAIL     ... %d more" % (len(bad) - 6))
     if slug_missing:
         lines.append("  WARNING  project '%s' (from %s) has no team-memory folder: this session's lessons and "
                      "runs go to projects/%s/. Real project? log_lesson.py --init-project \"%s\"" % (
