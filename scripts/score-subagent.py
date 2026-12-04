@@ -28,6 +28,7 @@ CONFIG = _paths.config("monitor-config.json")
 SEARCH_TOOLS = {"Grep", "Glob", "ToolSearch"}
 READ_TOOLS = {"Read", "NotebookRead"}
 WANDER_THRESHOLD = 4        # >= N searches before first Read
+HUB = "main"                # the only SendMessage target a spoke may use (user ruling 2026-11-02)
 DETERMINISTIC_ONLY_TAIL = 40
 
 
@@ -116,6 +117,8 @@ def analyze(rows):
     first_read_idx = None
     tool_seq = []  # ordered tool names
     tool_calls_brief = []  # "name(key=val, ...)" for the judge
+    usage_by_id = {}  # message id -> (usage, model)
+    off_hub = []  # SendMessage targets other than the hub
 
     for i, r in enumerate(rows):
         if i == 0:
@@ -131,12 +134,10 @@ def analyze(rows):
                 pass
         msg = r.get("message") or {}
         usage = msg.get("usage") or {}
-        if usage:
-            out_tokens += int(usage.get("output_tokens", 0) or 0)
-            ctx = (int(usage.get("input_tokens", 0) or 0)
-                   + int(usage.get("cache_read_input_tokens", 0) or 0)
-                   + int(usage.get("cache_creation_input_tokens", 0) or 0))
-            peak_context = max(peak_context, ctx)
+        if usage and r.get("type") == "assistant":
+            # one API call is written as several rows (one per content block) that repeat the
+            # SAME usage: count each message id once (summing rows over-counted before v2.0.7)
+            usage_by_id[msg.get("id") or r.get("uuid") or i] = (usage, msg.get("model"))
         if r.get("type") == "assistant":
             for b in _content_blocks(msg):
                 if not isinstance(b, dict):
@@ -147,6 +148,10 @@ def analyze(rows):
                     histogram[name] = histogram.get(name, 0) + 1
                     tool_seq.append(name)
                     inp = b.get("input", {}) or {}
+                    if name == "SendMessage":
+                        to = str(inp.get("to") or inp.get("recipient") or "").strip()
+                        if to != HUB and inp.get("recipient_kind") != HUB:
+                            off_hub.append(to or "(none)")
                     brief_args = ", ".join(
                         "%s=%s" % (k, str(v)[:60]) for k, v in list(inp.items())[:3])
                     tool_calls_brief.append("%s(%s)" % (name, brief_args))
@@ -165,7 +170,25 @@ def analyze(rows):
     if ts_first and ts_last:
         duration_s = round((ts_last - ts_first).total_seconds(), 1)
 
+    tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "api_calls": len(usage_by_id)}
+    models = {}
+    for u, model in usage_by_id.values():
+        tokens["input"] += int(u.get("input_tokens", 0) or 0)
+        tokens["cache_read"] += int(u.get("cache_read_input_tokens", 0) or 0)
+        tokens["cache_write"] += int(u.get("cache_creation_input_tokens", 0) or 0)
+        tokens["output"] += int(u.get("output_tokens", 0) or 0)
+        ctx = (int(u.get("input_tokens", 0) or 0) + int(u.get("cache_read_input_tokens", 0) or 0)
+               + int(u.get("cache_creation_input_tokens", 0) or 0))
+        peak_context = max(peak_context, ctx)
+        if model:
+            models[model] = models.get(model, 0) + 1
+    out_tokens = tokens["output"]
+
     flags = []
+    # non-hub-message: a spoke messaged someone other than the hub (user ruling 2026-11-02:
+    # spokes message ONLY the hub). Replaces the LLM judge's one useful catch (2026-12-03).
+    if off_hub:
+        flags.append("non-hub-message")
     # repeat-search: an identical Grep/Glob/ToolSearch issued 2+ times
     repeats = {k: n for k, n in search_keys.items() if n >= 2}
     if repeats:
@@ -195,6 +218,9 @@ def analyze(rows):
         "tool_uses": tool_uses,
         "out_tokens": out_tokens,
         "peak_context": peak_context,
+        "tokens": tokens,
+        "models": models,
+        "off_hub_targets": sorted(set(off_hub)),
         "duration_s": duration_s,
         "tool_histogram": histogram,
         "det_flags": flags,
@@ -383,10 +409,14 @@ def main():
         "task": (a["spawn_prompt"][:200] if a["spawn_prompt"] else ""),
         "out_tokens": a["out_tokens"],
         "peak_context": a["peak_context"],
+        # cumulative for this agent at THIS stop (rows are snapshots: take the LAST row per agent_id)
+        "tokens": a["tokens"],
+        "models": a["models"],
         "tool_uses": a["tool_uses"],
         "duration_s": a["duration_s"],
         "tool_histogram": a["tool_histogram"],
         "det_flags": a["det_flags"],
+        "off_hub_targets": a["off_hub_targets"],
         "friction_selfreport": friction,
         "selfreport_miss": miss,
         "judge": judge,

@@ -303,6 +303,42 @@ def main():
     check(last.get("kind") == "real" and last.get("transcript") == "agent-real-smoke-1.jsonl"
           and last.get("out_tokens") == 7, "real row scored from its OWN transcript")
 
+    # --- v2.0.7: per-spawn token totals (deduped by message id) + non-hub-message flag
+    def spoke_transcript(name, targets):
+        p = os.path.join(scratch, name)
+        u1 = {"input_tokens": 10, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 20, "output_tokens": 5}
+        rows = [{"type": "user", "timestamp": "2026-12-03T20:00:00Z", "message": {"content": "spoke task"}},
+                # ONE API call written as two rows repeating the same usage: must count once
+                {"type": "assistant", "timestamp": "2026-12-03T20:00:01Z", "message": {
+                    "id": "msg_a", "model": "claude-sonnet-5-5", "usage": u1,
+                    "content": [{"type": "text", "text": "working"}]}},
+                {"type": "assistant", "timestamp": "2026-12-03T20:00:01Z", "message": {
+                    "id": "msg_a", "model": "claude-sonnet-5-5", "usage": u1,
+                    "content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "x"}}]}}]
+        for n, to in enumerate(targets):
+            rows.append({"type": "assistant", "timestamp": "2026-12-03T20:00:0%dZ" % (n + 2), "message": {
+                "id": "msg_s%d" % n, "model": "claude-sonnet-5-5",
+                "usage": {"input_tokens": 1, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 0, "output_tokens": 3},
+                "content": [{"type": "tool_use", "name": "SendMessage", "input": {"to": to, "message": "hi"}}]}})
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        return p
+    for aid, targets in (("spoke-ok", ["main"]), ("spoke-bad", ["main", "memory-curator"])):
+        pl = {"cwd": CWD, "hook_event_name": "SubagentStop", "agent_type": "flow-lead", "agent_id": "real-smoke-" + aid,
+              "session_id": "smoke-session", "agent_transcript_path": spoke_transcript("agent-%s.jsonl" % aid, targets)}
+        rc, out, secs = run("score-subagent.py", pl, env)
+        last = json.loads(open(runs, encoding="utf-8").read().strip().splitlines()[-1])
+        n = len(targets)
+        want = {"input": 10 + n, "cache_read": 100 + 200 * n, "cache_write": 20, "output": 5 + 3 * n, "api_calls": 1 + n}
+        check(last.get("tokens") == want and last.get("out_tokens") == want["output"]
+              and last.get("models") == {"claude-sonnet-5-5": 1 + n},
+              "%s: token totals counted once per message id (%s)" % (aid, last.get("tokens")))
+        if aid == "spoke-ok":
+            check("non-hub-message" not in last.get("det_flags", []), "spoke messaging only the hub: no flag")
+        else:
+            check("non-hub-message" in last.get("det_flags", []) and last.get("off_hub_targets") == ["memory-curator"]
+                  and "non-hub-message" in out, "spoke messaging memory-curator: non-hub-message flag + MONITOR nudge")
+
     # --- untyped event whose transcript is missing but a neighbour exists: must NOT borrow it
     sub = os.path.join(os.path.expanduser("~"), ".claude", "projects")  # read-only reference
     rc, out, secs = run("score-subagent.py", dict(phantom, agent_id="phantom-smoke-2",
