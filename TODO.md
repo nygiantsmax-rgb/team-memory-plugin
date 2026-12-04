@@ -95,4 +95,17 @@ Step 2 - fixes (deploy process; report token cost each adds)
 - [x] 2 injection_check.py + banner CHECK line + smoke (3 mutations + unconfigured gate red); finance-tracker was never missing
 - [x] 3 canary run 2026-12-03 (pre-gate): PASS; canary.ps1 rewritten for the gate (runs at deploy)
 - [x] domains/memory-system.md updated (gate marked NOT DEPLOYED)
-- [ ] Merge signed-memory, bump 2.1.0, deploy-plugin.ps1 (after the first approval commit), flip doc status line
+Round 2 - user answers (2026-12-03)
+- [x] Cuts: startup item 1 removed x13 (agents abff815); judge off + dream off (team-memory 3782b67)
+- [x] Judge replaced by deterministic non-hub-message flag in score-subagent.py (v2.0.7, deployed)
+- [x] runs.jsonl per-spawn token logging at SubagentStop (v2.0.7, deployed, live row verified)
+- [x] Retention answer: cleanupPeriodDays in settings.json (min 1); not changed
+- [x] Gate extended to LESSONS.md head + board HEADs (gate.py shared); injection_check/banner/smoke/test_isolated updated;
+      seen red under 2 gate.py mutations; signed-memory c57579b pushed
+- [x] memory-signing.ps1 -Repo team-memory (stages only LESSONS.md + boards; refuses unrelated staged) - scratch test 8/8
+- [x] deploy-plugin.ps1 step 2b: refuse unless injection_check passes on LIVE data (seen red today: no config)
+- [x] Q6 workflow subagents: one deep-research run, 54.3M tok, 82% Verify, ran twice (gemma -> opus) - audit file section Q6
+- [x] domains/memory-system.md updated (team-memory 85c56ab; gate still NOT DEPLOYED)
+- [ ] BLOCKED on user: -Setup, then -Status/-Approve for agent-memory AND -Repo team-memory
+- [ ] Merge signed-memory, bump 2.1.0, deploy-plugin.ps1 (guard enforces the approvals), check banner CHECK line + canary, flip doc status line
+- [ ] HELD until the cuts + gate are live: 1C plain-vs-full comparison
