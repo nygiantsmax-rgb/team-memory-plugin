@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,6 +77,44 @@ REAL_PROJECTS = [
     r"C:\Users\nygia\OneDrive\Desktop\Projects\finance-tracker",
     r"C:\Users\nygia\OneDrive\Desktop\Claude setup",
 ]
+
+
+GPG = r"C:\Program Files\Git\usr\bin\gpg.exe" if os.path.isfile(r"C:\Program Files\Git\usr\bin\gpg.exe") \
+    else (shutil.which("gpg") or "gpg")
+
+
+def _gpg_env(home):
+    h = home.replace("\\", "/")
+    if "/usr/bin/" in GPG.replace("\\", "/").lower() and h[1:2] == ":":
+        h = "/" + h[0].lower() + h[2:]
+    return dict(os.environ, GNUPGHOME=h)
+
+
+def make_key(home, uid):
+    """Throwaway passphrase-less ed25519 signing key in a scratch GNUPGHOME; returns its fingerprint."""
+    os.makedirs(home, exist_ok=True)
+    env = _gpg_env(home)
+    p = subprocess.run([GPG, "--batch", "--passphrase", "", "--quick-gen-key", uid, "ed25519", "sign", "never"],
+                       env=env, capture_output=True, text=True)
+    out = subprocess.run([GPG, "--batch", "--with-colons", "--list-secret-keys", uid], env=env,
+                         capture_output=True, text=True).stdout
+    fprs = [l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:")]
+    if not fprs:
+        raise SystemExit("make_key failed (gpg-agent socket paths must be short; home=%s): %s"
+                         % (home, p.stderr[-300:]))
+    return fprs[0]
+
+
+def am_commit(repo, home, fpr, msg):
+    """Commit everything in a scratch agent-memory copy: signed with fpr, or unsigned if fpr is None."""
+    env = _gpg_env(home) if home else dict(os.environ)
+    g = ["git", "-C", repo, "-c", "user.name=smoke", "-c", "user.email=smoke@local",
+         "-c", "gpg.program=" + GPG.replace("\\", "/")]
+    subprocess.run(g + ["add", "-A"], env=env, capture_output=True)
+    sign = ["-S" + fpr] if fpr else ["--no-gpg-sign"]
+    p = subprocess.run(g + ["commit", "-q", "--allow-empty"] + sign + ["-m", msg], env=env, capture_output=True, text=True)
+    if p.returncode != 0:
+        print("INFO  am_commit failed: %s" % p.stderr[-200:])
 
 
 def live_heads():
@@ -736,6 +775,17 @@ def main():
         fh.write("\nSmoke canary: %s\n" % UNI)
     sa = lambda role: {"cwd": CWD, "hook_event_name": "SubagentStart", "agent_type": role,
                        "agent_id": "sa-" + role, "session_id": "smoke-session"}
+    # approval gate: throwaway keys (no passphrase) in a scratch GNUPGHOME; the hook reads only
+    # what the pinned key signed, so the fixture edits below are approved by a signed commit
+    # short path: gpg-agent's socket path has a length limit the scratch dir can exceed
+    gnupg = tempfile.mkdtemp(prefix="tmg-")
+    fpr_ok = make_key(gnupg, "Smoke Approver <ok@smoke>")
+    fpr_other = make_key(gnupg, "Smoke Other <other@smoke>")
+    sign_cfg = os.path.join(tm, "config", "memory-signing.json")
+    write_sign_cfg = lambda fpr: json.dump({"gnupghome": gnupg, "fingerprint": fpr},
+                                          open(sign_cfg, "w", encoding="utf-8"))
+    write_sign_cfg(fpr_ok)
+    am_commit(am, gnupg, fpr_ok, "smoke: approve canary line")
     rc, out, secs = run("subagent-memory.py", sa("handoff-documenter"), env_am)
     t = ctx(contract("subagent-memory.py[handoff-documenter]", rc, out, secs))
     check(((json.loads(out) if out.strip() else {}).get("hookSpecificOutput") or {}).get("hookEventName") == "SubagentStart",
@@ -752,6 +802,7 @@ def main():
     for n in range(5):
         open(os.path.join(big, "pattern_%d.md" % n), "w", encoding="utf-8").write(
             "".join("## Section %d.%d\n- rule %d.%d %s\n\n" % (n, s, n, s, "w" * 300) for s in range(8)))
+    am_commit(am, gnupg, fpr_ok, "smoke: approve smoke-big")
     rc, out, secs = run("subagent-memory.py", sa("smoke-big"), env_am)
     obj = contract("subagent-memory.py[smoke-big over-budget]", rc, out, secs)
     t = ctx(obj)
@@ -765,6 +816,7 @@ def main():
           "over-budget role: every kept chunk is whole (no mid-text cut)")
     open(os.path.join(am, "handoff-documenter", "handoff-documenter-archive.md"), "w", encoding="utf-8").write(
         "# archive\nARCHIVED-ONLY " + NONCE + "\n" + ("z" * 9500) + "\n")
+    am_commit(am, gnupg, fpr_ok, "smoke: approve archive file")
     rc, out, secs = run("subagent-memory.py", sa("handoff-documenter"), env_am)
     t = ctx(json.loads(out)) if out.strip() else ""
     check("ARCHIVED-ONLY" not in t and "Not loaded" not in t and "handoff-documenter-archive.md" not in t,
@@ -784,6 +836,42 @@ def main():
         rc, out, secs = run("subagent-memory.py", sa(role), env_am)
         check("[Not loaded" not in (ctx(json.loads(out)) if out.strip() else "x[Not loaded"),
               "trimmed role %s loads whole (no Not loaded footer)" % role)
+
+    # --- approval gate (v2.1.0): only content the pinned key signed is injected
+    hd = os.path.join(am, "handoff-documenter", "MEMORY.md")
+    gate = lambda: ctx(json.loads(run("subagent-memory.py", sa("handoff-documenter"), env_am)[1] or "{}"))
+    with open(hd, "a", encoding="utf-8") as fh:
+        fh.write("\nUNCOMMITTED-%s\n" % NONCE)
+    t = gate()
+    check(UNI in t and "UNCOMMITTED-" not in t and "changed since the last approved commit" in t,
+          "gate: uncommitted edit not injected; approved text still is; footer counts it pending")
+    am_commit(am, None, None, "smoke: unsigned commit")  # unsigned, author = whatever git config says
+    t = gate()
+    check(UNI in t and "UNCOMMITTED-" not in t, "gate: UNSIGNED commit on top is not injected")
+    with open(hd, "a", encoding="utf-8") as fh:
+        fh.write("\nOTHERKEY-%s\n" % NONCE)
+    am_commit(am, gnupg, fpr_other, "smoke: signed by a different key")
+    t = gate()
+    check(UNI in t and "OTHERKEY-" not in t, "gate: commit signed by a NON-pinned key is not injected")
+    subprocess.run(["git", "-C", am, "config", "gpg.program", "C:/Windows/System32/whoami.exe"], capture_output=True)
+    t = gate()
+    check(UNI in t, "gate: a repo-local gpg.program cannot swap the verifier (command line pins it)")
+    am_commit(am, gnupg, fpr_ok, "smoke: approve the pending edits")
+    t = gate()
+    check("UNCOMMITTED-" in t and "OTHERKEY-" in t and "changed since" not in t,
+          "gate: after a pinned-key signed commit the edits load and nothing is pending")
+    # mutation: pin a fingerprint no commit was signed with -> the same content must NOT load
+    write_sign_cfg("0" * 40)
+    t = gate()
+    check("UNCOMMITTED-" not in t and UNI not in t and "NOT loaded" in t,
+          "gate mutation: wrong pinned fingerprint -> nothing injected, one-line notice")
+    os.remove(sign_cfg)
+    t = gate()
+    check(UNI not in t and "approval gate not configured" in t, "gate: no config -> fail closed with notice")
+    write_sign_cfg(fpr_ok)
+    lg2 = open(os.path.join(tm, "state", "subagent-memory.log"), encoding="utf-8").read().splitlines()
+    check(any("approved=none" in l for l in lg2) and any("pending=1" in l for l in lg2),
+          "log records approved commit and pending count")
 
     # --- live untouched
     am_after = am_snapshot()
