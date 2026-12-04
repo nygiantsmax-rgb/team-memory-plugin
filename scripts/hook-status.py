@@ -100,21 +100,30 @@ def _module(fname):
     return mod
 
 
-def budgets(cwd):
-    """Char counts of the injected blocks, computed by the injectors' own build() functions."""
+def budgets(cwd, gate=None):
+    """Char counts of the injected blocks, computed by the injectors' own build() functions.
+    gate: the team-memory (sha, why), verified ONCE per banner (each verification may take seconds)."""
     out = []
     try:
-        _t, li = _module("inject-lessons.py").build()
+        _t, li = _module("inject-lessons.py").build(gate=gate)
         tag = " OVER BUDGET" if li["over"] else ""
-        out.append("doctrine %d/%d chars%s" % (li["injected_chars"], li["head_chars"], tag)
-                   if li["head_chars"] else "doctrine: none")
+        if li["approved"] == "none":
+            out.append("doctrine NOT LOADED (no approved commit)")
+        else:
+            out.append(("doctrine %d/%d chars%s (approved %s%s)" % (
+                li["injected_chars"], li["head_chars"], tag, li["approved"],
+                ", edits pending" if li["pending"] else ""))
+                if li["head_chars"] else "doctrine: none")
     except Exception:
         out.append("doctrine: n/a")
     try:
-        _t, ki = _module("inject-knowledge.py").build(cwd)
-        if ki["files"]:
+        _t, ki = _module("inject-knowledge.py").build(cwd, gate=gate)
+        if ki["files"] and ki["approved"] == "none":
+            out.append("board NOT LOADED (no approved commit)")
+        elif ki["files"]:
             tag = " TRIMMED (%d sections not loaded)" % len(ki["dropped"]) if ki["dropped"] else ""
-            out.append("board %d/%d chars%s" % (ki["injected_chars"], ki["chars"], tag))
+            pend = " (%d pending)" % len(ki["pending"]) if ki["pending"] else ""
+            out.append("board %d/%d chars%s%s" % (ki["injected_chars"], ki["chars"], tag, pend))
         else:
             out.append("board: none")
     except Exception:
@@ -196,6 +205,10 @@ def main():
     st = {label: status_of(settings, plugin, ev, stem) for ev, stem, label in EXPECTED}
     judge = "on" if flag(_paths.config("monitor-config.json"), "llm_judge") else "off"
     dream = "on" if flag(_paths.config("consolidate-config.json"), "llm_consolidate") else "off"
+    try:
+        tgate = _module("gate.py").approved_commit(_paths.ROOT)
+    except Exception as e:  # noqa: BLE001 -- the banner must never die
+        tgate = (None, "gate check failed (%s)" % e)
 
     lines = [
         "Team-memory system -- hooks live this session (source: %s):" % source,
@@ -207,12 +220,12 @@ def main():
             st["role-memory"], st["role-doctrine"], st["monitor"], judge),
         "  WRITE    rollup-runlog [%s]    rollup-scorecard [%s]   (dream: %s)" % (
             st["rollup-runlog"], st["rollup-scorecard"], dream),
-        "  INJECTED %s" % budgets(cwd),
+        "  INJECTED %s" % budgets(cwd, tgate),
         "  BACKUP   %s" % backup_line(),
         "  Knowledge -> projects/%s/knowledge/ (per-project)   Process -> LESSONS.md   Craft -> agent-memory/" % slug,
     ]
     try:  # no-LLM injection check every launch (injection_check.py); loud on any failure
-        ok, bad = _module("injection_check.py").run()
+        ok, bad = _module("injection_check.py").run(team_gate=tgate)
     except Exception as e:  # noqa: BLE001 -- the banner must never die
         ok, bad = None, ["injection check crashed: %s" % e]
     if ok:

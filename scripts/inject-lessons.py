@@ -16,22 +16,38 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
+import gate as G
 
 MARKER = "<!-- AUTO-APPENDED LESSONS BELOW"
 HEAD_BUDGET = 8000
 OUT_CAP = 9500
 
 
-def build():
-    """Returns (text, info). info = {head_chars, injected_chars, dropped, over}."""
-    info = {"head_chars": 0, "injected_chars": 0, "dropped": [], "over": False}
+def head_of(raw):
+    i = raw.find(MARKER)
+    return (raw[:i] if i >= 0 else raw).strip()
+
+
+def build(gate=None):
+    """Returns (text, info). info = {head_chars, injected_chars, dropped, over, approved, pending}.
+    APPROVAL GATE (v2.1.0): the head comes from the newest team-memory commit signed by the pinned
+    key (gate.py), never from the working tree. No approved commit -> a one-line notice instead.
+    gate: precomputed (sha, why) from G.approved_commit (injection_check)."""
+    info = {"head_chars": 0, "injected_chars": 0, "dropped": [], "over": False, "approved": None, "pending": False}
+    repo = _paths.ROOT
+    sha, why = gate or G.approved_commit(repo)
+    raw = G.show(repo, sha, os.path.relpath(_paths.LESSONS, repo)) if sha else None
+    if raw is None:
+        info["approved"] = "none"
+        why = why or "LESSONS.md is not in the approved commit"
+        return "[Standing doctrine NOT loaded: %s. Unapproved doctrine is not trusted.]" % why, info
+    info["approved"] = sha[:8]
     try:
         with open(_paths.LESSONS, encoding="utf-8-sig") as fh:
-            raw = fh.read()
+            info["pending"] = G.norm(head_of(fh.read())) != G.norm(head_of(raw))
     except OSError:
-        return "", info
-    i = raw.find(MARKER)
-    head = (raw[:i] if i >= 0 else raw).strip()
+        pass
+    head = head_of(raw)
     info["head_chars"] = len(head)
     if not head:
         return "", info
@@ -44,10 +60,13 @@ def build():
     info["dropped"] = dropped
     if fallback and dropped:
         lines.append("NO ## SECTIONS IN LESSONS.md head - trimmed at paragraph boundaries")
-    lines.append("## Team standing doctrine (apply this session; source: ~/.claude/team-memory/LESSONS.md)")
+    lines.append("## Team standing doctrine (apply this session; source: ~/.claude/team-memory/LESSONS.md, approved commit %s)"
+                 % sha[:8])
     lines.append(kept)
     if dropped:
         lines.append(_paths.not_loaded_line(dropped))
+    if info["pending"]:
+        lines.append("[The LESSONS.md head has edits pending user approval; they are NOT loaded and not trusted.]")
     info["injected_chars"] = len(kept)
 
     names = sorted(os.path.splitext(os.path.basename(p))[0]

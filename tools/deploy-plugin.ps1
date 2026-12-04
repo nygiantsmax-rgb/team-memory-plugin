@@ -9,7 +9,8 @@
 # So LIVE only ever moves by fast-forward to a pushed, smoke-green commit, via this script.
 #
 # Run from DEV:  powershell -File tools\deploy-plugin.ps1
-# Refuses (exit 1) on: dirty DEV; version not bumped vs the installed record; smoke failure; a
+# Refuses (exit 1) on: dirty DEV; version not bumped vs the installed record; smoke failure;
+# DEV's injection_check.py failing against the LIVE data (e.g. no signed approval); a
 # non-fast-forward push; dirty or diverged LIVE; install record != deployed commit; hooks not
 # running from LIVE in a fresh session; canary failure. ASCII output.
 param([string]$Scratch = (Join-Path $env:TEMP 'tm-deploy-smoke'),
@@ -35,6 +36,19 @@ Write-Output "OK DEV clean at $($head.Substring(0,7)), version $ver (installed: 
 & py (Join-Path $dev 'tests\smoke.py') $Scratch | Select-String -Pattern '^FAIL' | ForEach-Object { Write-Output "  $_" }
 if ($LASTEXITCODE -ne 0) { Fail "smoke.py failed: nothing pushed, LIVE untouched" }
 Write-Output "OK smoke.py 0 failures"
+
+# 2b. the new code against the LIVE data (read-only): since v2.1.0 the injectors load only what the
+# approval key signed, so deploying before both repos carry a signed approval would start every
+# session with no doctrine, no boards and no role memory. Refuse unless the check passes.
+$saved = @{}
+foreach ($k in 'TEAM_MEMORY_DIR', 'AGENT_MEMORY_DIR', 'AGENTS_DIR') {
+    $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null) }
+try { $ic = & py (Join-Path $dev 'scripts\injection_check.py'); $icRc = $LASTEXITCODE }
+finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+$ic | ForEach-Object { Write-Output "  $_" }
+if ($icRc -ne 0) { Fail ("injection_check.py fails against the LIVE data: nothing pushed, LIVE untouched. " +
+                         "Sign approvals first: tools\memory-signing.ps1 -Status / -Approve, with and without -Repo team-memory") }
+Write-Output "OK injection_check.py passes against the LIVE data"
 
 # 3. push (git refuses a non-fast-forward push by itself)
 & git -C $dev push -q origin HEAD:main

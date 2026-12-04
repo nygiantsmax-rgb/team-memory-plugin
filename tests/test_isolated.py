@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -60,7 +61,9 @@ def main():
     scratch = os.path.abspath(sys.argv[1])
     copy = os.path.join(scratch, "team-memory")
     if os.path.exists(copy):
-        shutil.rmtree(copy)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import smoke
+        shutil.rmtree(copy, onexc=smoke._force_remove)  # git objects are read-only
     shutil.copytree(LIVE, copy, ignore=shutil.ignore_patterns("__pycache__"))
     before = live_snapshot()
 
@@ -74,10 +77,27 @@ def main():
     mc_before = open(os.path.join(copy, "config", "monitor-config.json"), encoding="utf-8").read()
 
     # plant nonces in the copy
+    # read BEFORE opening for write: open(p, "w") truncates, so a nested read would see an empty
+    # file (it did until v2.1.0: the copy's doctrine and board were just the nonce line)
     lp = os.path.join(copy, "LESSONS.md")
-    open(lp, "w", encoding="utf-8").write("- " + NONCE + " doctrine\n" + open(lp, encoding="utf-8").read())
+    old = open(lp, encoding="utf-8-sig").read()
+    open(lp, "w", encoding="utf-8").write("- " + NONCE + " doctrine\n" + old)
     kp = os.path.join(copy, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
-    open(kp, "w", encoding="utf-8").write(NONCE + " board\n" + open(kp, encoding="utf-8").read())
+    old = open(kp, encoding="utf-8-sig").read()
+    open(kp, "w", encoding="utf-8").write(NONCE + " board\n" + old)
+    check(len(open(lp, encoding="utf-8").read()) > 1000 and len(open(kp, encoding="utf-8").read()) > 1000,
+          "nonces planted without truncating the copy's LESSONS.md and board")
+    # approval gate (v2.1.0): doctrine and boards load only from a commit the pinned key signed.
+    # Throwaway key; the signed commit lands in the COPY's own .git (copytree), never the live repo.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import smoke
+    gnupg = tempfile.mkdtemp(prefix="tmi-")
+    fpr = smoke.make_key(gnupg, "Isolated Approver <ok@isolated>")
+    json.dump({"gnupghome": gnupg, "fingerprint": fpr},
+              open(os.path.join(copy, "config", "memory-signing.json"), "w", encoding="utf-8"))
+    if not os.path.isdir(os.path.join(copy, ".git")):
+        subprocess.run(["git", "-C", copy, "init", "-q", "-b", "main"], capture_output=True)
+    smoke.am_commit(copy, gnupg, fpr, "isolated: approve the nonce copy")
 
     # redirect the rollup's daily-commit repos too, so no git commit can reach a live repo
     norepo = os.path.join(scratch, "norepo")

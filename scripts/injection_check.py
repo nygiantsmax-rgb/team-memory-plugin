@@ -5,10 +5,13 @@ Called by hook-status.py (one banner line when OK, one line per failure) and run
   py injection_check.py        exit 0 = OK, 1 = any FAIL (prints every line)
 
 Builds each injection with the injectors' own build() functions (no copy of their logic) and checks:
+  GATE      team-memory has a commit signed by the approval key (else doctrine + boards are not
+            loaded at all: FAIL). Doctrine and board sources below are that commit's blobs.
   DOCTRINE  non-empty, within its budget, no text from below the AUTO-APPENDED marker
-  BOARDS    for EVERY team-memory project folder with a board, built BY PROJECT NAME (no project
-            working folder needed, so nothing can be skipped): within budget, no CANDIDATES text,
-            and no distinctive HEAD line of any OTHER project (cross-project leak)
+  BOARDS    for EVERY team-memory project folder with an approved board, built BY PROJECT NAME (no
+            project working folder needed, so nothing can be skipped): within budget, no CANDIDATES
+            text, and no distinctive HEAD line of any OTHER project (cross-project leak).
+            Working HEADs that differ from the approved ones are counted as pending, not FAIL.
   ROLES     every agents/*.md role built from ONE approved-commit verification: gate configured
             and an approved commit found, within the field cap, no CANDIDATES text, and no
             distinctive line of any OTHER role's approved files (cross-role leak)
@@ -60,7 +63,7 @@ def leaks(injected, own_source, others):
 
 
 def board_sources():
-    """{project: (board_path, full_text)} for every project folder that has a board."""
+    """{project: board_path} for every project folder that has a board on disk."""
     out = {}
     pdir = os.path.join(_paths.ROOT, "projects")
     for p in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
@@ -72,36 +75,60 @@ def board_sources():
     return out
 
 
-def run(board_builder=None, role_builder=None):
-    """Returns (ok_summary or None, [fail lines])."""
+def run(board_builder=None, role_builder=None, team_gate=None):
+    """Returns (ok_summary or None, [fail lines]). team_gate: a precomputed team-memory
+    (sha, why) so the banner verifies the signature once."""
     fails = []
     ik = _module("inject-knowledge.py")
     sm = _module("subagent-memory.py")
     il = _module("inject-lessons.py")
-    board_builder = board_builder or (lambda project: ik.build("", project=project)[0])
+    G = _module("gate.py")
+
+    # TEAM-MEMORY GATE: doctrine and boards are injected from the newest commit signed by the
+    # approval key, so every source below is that commit's blob, never the working tree.
+    try:
+        tgate = team_gate or G.approved_commit(_paths.ROOT)
+    except Exception as e:  # noqa: BLE001
+        tgate = (None, "gate check failed (%s)" % e)
+    tsha = tgate[0]
+    if not tsha:
+        fails.append("team-memory gate (doctrine + boards NOT loaded): %s" % tgate[1])
+    board_builder = board_builder or (lambda project: ik.build("", project=project, gate=tgate)[0])
+    tpend = []
 
     # DOCTRINE
     try:
-        text, info = il.build()
-        raw = open(_paths.LESSONS, encoding="utf-8-sig").read()
+        text, info = il.build(gate=tgate)
+        raw = (G.show(_paths.ROOT, tsha, os.path.relpath(_paths.LESSONS, _paths.ROOT)) if tsha else None) or ""
         tail = raw[raw.find(il.MARKER):] if il.MARKER in raw else ""
-        if not text:
+        if tsha and not raw:
+            fails.append("doctrine: LESSONS.md is not in approved commit %s" % tsha[:8])
+        elif tsha and not text:
             fails.append("doctrine: nothing would be injected")
         if info.get("over"):
             fails.append("doctrine over budget (%d/%d)" % (info["head_chars"], il.HEAD_BUDGET))
+        if info.get("pending"):
+            tpend.append("LESSONS.md")
         bad = [l for l in distinctive(tail) - distinctive(raw[:raw.find(il.MARKER)] if tail else raw) if l in text]
         if bad:
             fails.append("doctrine carries LESSONS tail text: %s" % bad[0][:70])
     except Exception as e:  # noqa: BLE001 -- reported, never raised
         fails.append("doctrine: build failed (%s)" % e)
 
-    # BOARDS
+    # BOARDS (sources = approved blobs; a board absent from the approved commit is pending)
     srcs = {}
-    for p, path in board_sources().items():
+    for p, path in board_sources().items() if tsha else []:
         try:
-            srcs[p] = ik.head_of(open(path, encoding="utf-8-sig").read()), open(path, encoding="utf-8-sig").read()
+            with open(path, encoding="utf-8-sig") as fh:
+                working = ik.head_of(fh.read())
         except OSError as e:
             fails.append("board %s: unreadable (%s)" % (p, e))
+            continue
+        full = G.show(_paths.ROOT, tsha, os.path.relpath(path, _paths.ROOT))
+        if full is None or G.norm(ik.head_of(full)) != G.norm(working):
+            tpend.append("board " + p)
+        if full is not None:
+            srcs[p] = ik.head_of(full), full
     nboards = 0
     for p, (head, full) in srcs.items():
         try:
@@ -159,8 +186,8 @@ def run(board_builder=None, role_builder=None):
                 fails.append("LEAK role %s carries %s's line: %s" % (r, lk[0][0], lk[0][1][:70]))
     if fails:
         return None, fails
-    return ("injection OK: doctrine, %d boards isolated, %d roles isolated (approved %s, %d file(s) pending approval)"
-            % (nboards, nroles, approved, pend)), []
+    return ("injection OK: doctrine + %d boards (approved %s, %d pending), %d roles isolated (approved %s, %d file(s) pending)"
+            % (nboards, tsha[:8], len(tpend), nroles, approved, pend)), []
 
 
 if __name__ == "__main__":

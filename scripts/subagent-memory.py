@@ -21,97 +21,30 @@ to state/subagent-memory.log: ts, role, chars, dropped, approved commit. Always 
 """
 import json
 import os
-import shutil
-import subprocess
 import sys
-import time
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
+import gate as G
 
 BUDGET = 9000
 DIVIDER = "=== CANDIDATES ==="
 AGENT_MEMORY = os.environ.get("AGENT_MEMORY_DIR") or os.path.join(_paths.CLAUDE, "agent-memory")
-SIGNING_CONFIG = "memory-signing.json"
-SCAN = 30          # newest commits searched for an approved one
-GIT_TIMEOUT = 4
-VERIFY_DEADLINE_S = 6   # whole search, under the 10 s SubagentStart hook timeout
-GIT_GPG = r"C:\Program Files\Git\usr\bin\gpg.exe"
-
-
-def _gpg():
-    for p in (GIT_GPG, shutil.which("gpg")):
-        if p and os.path.isfile(p):
-            return p
-    return None
-
-
-def _gnupghome(gpg, home):
-    """MSYS gpg (Git for Windows) reads C:/... as a RELATIVE path; give it /c/... instead."""
-    h = home.replace("\\", "/")
-    if "/usr/bin/" in gpg.replace("\\", "/").lower() and len(h) > 2 and h[1] == ":":
-        return "/" + h[0].lower() + h[2:]
-    return h
 
 
 def _git(args, env=None):
-    return subprocess.run(["git", "-C", AGENT_MEMORY] + args, capture_output=True, env=env,
-                          timeout=GIT_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return G.git(AGENT_MEMORY, args, env)
 
 
 def approved_commit():
-    """(sha, None) for the newest commit signed by the pinned key, else (None, reason)."""
-    try:
-        with open(_paths.config(SIGNING_CONFIG), encoding="utf-8-sig") as fh:
-            cfg = json.load(fh)
-    except (OSError, ValueError):
-        return None, "approval gate not configured (config/%s)" % SIGNING_CONFIG
-    fpr = str(cfg.get("fingerprint", "")).replace(" ", "").upper()
-    home = str(cfg.get("gnupghome", ""))
-    if len(fpr) != 40 or not home:
-        return None, "config/%s needs a 40-hex fingerprint and gnupghome" % SIGNING_CONFIG
-    gpg = _gpg()
-    if not gpg:
-        return None, "gpg not found"
-    env = dict(os.environ, GNUPGHOME=_gnupghome(gpg, home))
-    shas = _git(["log", "-n", str(SCAN), "--format=%H"]).stdout.decode("ascii", "replace").split()
-    pin = ["-c", "gpg.program=" + gpg.replace("\\", "/"), "-c", "gpg.format=openpgp"]
-    deadline = time.monotonic() + VERIFY_DEADLINE_S
-    for sha in shas:  # one signature check per commit, newest first: usually only HEAD is verified
-        if time.monotonic() > deadline:
-            return None, "signature verification exceeded %ds (fail closed)" % VERIFY_DEADLINE_S
-        p = _git(pin + ["log", "-n", "1", "--format=%G?%x09%GF%x09%GP", sha], env)
-        st, gf, gp = (p.stdout.decode("utf-8", "replace").strip().split("\t") + ["", "", ""])[:3]
-        if st in ("G", "U") and fpr in (gf.strip().upper(), gp.strip().upper()):
-            return sha, None
-    return None, "no commit signed by the approval key in the newest %d" % SCAN
+    """(sha, None) for the newest agent-memory commit signed by the pinned key, else (None, reason)."""
+    return G.approved_commit(AGENT_MEMORY)
 
 
 def approved_tree(sha, prefix=None):
-    """{path: text} for *.md blobs at the approved commit (one ls-tree + one cat-file --batch)."""
-    args = ["ls-tree", "-r", "--full-tree", sha] + (["--", prefix + "/"] if prefix else [])
-    entries = []
-    for line in _git(args).stdout.decode("utf-8", "replace").splitlines():
-        meta, _tab, path = line.partition("\t")
-        f = meta.split()
-        if len(f) == 3 and f[1] == "blob" and path.endswith(".md"):
-            entries.append((f[2], path))
-    if not entries:
-        return {}
-    p = subprocess.run(["git", "-C", AGENT_MEMORY, "cat-file", "--batch"], capture_output=True,
-                       input="".join(b + "\n" for b, _p in entries).encode("ascii"), timeout=GIT_TIMEOUT,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    out, data, pos = {}, p.stdout, 0
-    for _blob, path in entries:
-        nl = data.find(b"\n", pos)
-        head = data[pos:nl].split()
-        if len(head) < 3 or head[1] != b"blob":
-            break
-        size = int(head[2])
-        out[path] = data[nl + 1:nl + 1 + size].decode("utf-8-sig", "replace").replace("\r\n", "\n")
-        pos = nl + 1 + size + 1
-    return out
+    """{path: text} for *.md blobs at the approved commit."""
+    return G.tree(AGENT_MEMORY, sha, prefix + "/" if prefix else None)
 
 
 def approved_files(role, sha, tree=None):

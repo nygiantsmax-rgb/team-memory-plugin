@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,12 @@ def _cleanup_homes():
 
 
 atexit.register(_cleanup_homes)
+
+
+def _force_remove(func, path, _exc):
+    """rmtree onexc: git object files are read-only on Windows; clear the bit and retry."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def make_key(home, uid):
@@ -197,7 +204,7 @@ def main():
     scratch = os.path.abspath(sys.argv[1])
     tm = os.path.join(scratch, "team-memory")
     if os.path.exists(scratch):
-        shutil.rmtree(scratch)
+        shutil.rmtree(scratch, onexc=_force_remove)  # git objects are read-only
     shutil.copytree(LIVE, tm, ignore=shutil.ignore_patterns("__pycache__", ".git"))
     before = snapshot()
     am_before = am_snapshot()
@@ -214,6 +221,20 @@ def main():
     env = dict(os.environ, TEAM_MEMORY_DIR=tm, AGENTS_DIR=no_repo_a, AGENT_MEMORY_DIR=no_repo_m,
                TEAM_MEMORY_BACKUP_DIR=backup_dir)
     heads_before = live_heads()
+    # approval gate (v2.1.0): doctrine, boards and role memory are injected only from commits the
+    # pinned key signed. Throwaway passphrase-less keys in a scratch GNUPGHOME (short path:
+    # gpg-agent's socket path has a length limit the scratch dir can exceed). The team-memory
+    # copy becomes a repo with a signed baseline; fixture edits below are approved with tm_approve.
+    gnupg = tempfile.mkdtemp(prefix="tmg-")
+    fpr_ok = make_key(gnupg, "Smoke Approver <ok@smoke>")
+    fpr_other = make_key(gnupg, "Smoke Other <other@smoke>")
+    sign_cfg = os.path.join(tm, "config", "memory-signing.json")
+    write_sign_cfg = lambda fpr: json.dump({"gnupghome": gnupg, "fingerprint": fpr},
+                                          open(sign_cfg, "w", encoding="utf-8"))
+    write_sign_cfg(fpr_ok)
+    subprocess.run(["git", "-C", tm, "init", "-q", "-b", "main"], capture_output=True)
+    tm_approve = lambda msg: am_commit(tm, gnupg, fpr_ok, msg)
+    tm_approve("smoke: approve the team-memory copy")
     lessons = os.path.join(tm, "LESSONS.md")
     live_head = open(lessons, encoding="utf-8-sig").read()
     marker = "<!-- AUTO-APPENDED LESSONS BELOW"
@@ -235,7 +256,9 @@ def main():
         check(text.startswith("DOCTRINE OVER BUDGET (%d/8000)" % len(head_only)),
               "over-budget head: first line is DOCTRINE OVER BUDGET")
         check("Not loaded (read the file):" in text, "over-budget head: dropped sections listed")
-    body = text.split("source: ~/.claude/team-memory/LESSONS.md)\n", 1)[-1].split("\nNot loaded (read the file):")[0]
+    check(re.search(r"LESSONS\.md, approved commit [0-9a-f]{8}\)\n", text) is not None,
+          "doctrine heading names the approved commit it was read from")
+    body = re.split(r"LESSONS\.md, approved commit [0-9a-f]{8}\)\n", text, maxsplit=1)[-1].split("\nNot loaded (read the file):")[0]
     body = body.split("\nDomain stores available")[0]
     chunks = [c for c in body.split("\n\n") if c.strip()]
     check(chunks and all(c.strip() in head_only for c in chunks),
@@ -246,6 +269,7 @@ def main():
     # --- zero-## fallback + non-ASCII: synthetic head with no ## headings, > 8000 chars
     paras = ["- rule %03d %s %s" % (i, UNI, "x" * 120) for i in range(70)]
     open(lessons, "w", encoding="utf-8").write("# Standing doctrine\n\n" + "\n\n".join(paras) + "\n\n" + marker + " -->\n")
+    tm_approve("smoke: approve zero-## head")
     rc, out, secs = run("inject-lessons.py", {"cwd": CWD, "source": "startup"}, env)
     obj = contract("inject-lessons.py[no-##]", rc, out, secs)
     t = ctx(obj)
@@ -262,6 +286,7 @@ def main():
     # --- one giant list with no blank lines (the shape of the live head today)
     items = ["- item %03d %s" % (i, "y" * 150) for i in range(80)]
     open(lessons, "w", encoding="utf-8").write("# Doctrine\n" + "\n".join(items) + "\n" + marker + " -->\n")
+    tm_approve("smoke: approve one-list head")
     rc, out, secs = run("inject-lessons.py", {"cwd": CWD, "source": "startup"}, env)
     t = ctx(contract("inject-lessons.py[one-list]", rc, out, secs))
     kept_body = t.split("\nNot loaded (read the file):")[0]
@@ -269,6 +294,7 @@ def main():
     check(all(l.endswith("y" * 150) for l in kept_body.splitlines() if l.startswith("- item")),
           "one-list head: every kept item is whole")
     open(lessons, "w", encoding="utf-8").write(live_head)
+    tm_approve("smoke: restore the live head")
 
     # --- board: non-ASCII + section trimming
     # --- 3c: boards inject HEAD only (above === CANDIDATES ===), 5000 budget, whole sections
@@ -310,6 +336,7 @@ def main():
     open(os.path.join(legacy, "KNOWLEDGE_BOARD.md"), "w", encoding="utf-8").write(
         "# legacy\n\n## Facts\n- legacy head fact\n\n<!-- AUTO-APPENDED LESSONS BELOW (rollup-runlog.ps1) -->\n\n"
         "### 2026-01-01 - legacy / x\nlesson: legacy tail lesson\n")
+    tm_approve("smoke: approve legacy board")
     lp_cwd = os.path.join(scratch, "legacy-proj")
     os.makedirs(lp_cwd)
     rc, out, secs = run("inject-knowledge.py", {"cwd": lp_cwd, "source": "startup"}, env)
@@ -587,19 +614,21 @@ def main():
           "board with no divider/marker: divider added at EOF, block below it, curated part untouched")
 
     tg = lambda *a: subprocess.run(["git", "-C", tm] + list(a), capture_output=True, text=True)
-    tg("init", "-q", "-b", "main")
+    tg("init", "-q", "-b", "main")   # already a repo (signed baseline at the top): a no-op
     tg("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
     tg("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
     dstate = os.path.join(tm, "state", ".daily-commit")
     if os.path.exists(dstate):
         os.remove(dstate)
+    # earlier rollups may already have made a daily save in the copy: count only new ones
+    n_daily0 = sum("daily memory snapshot" in m for m in tg("log", "--format=%s").stdout.splitlines())
     log("daily commit lesson " + NONCE)
     env_git = dict(env_nocpd, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     run("rollup-runlog.py", {"cwd": CWD}, env_git)
     log("daily commit lesson again " + NONCE)
     run("rollup-runlog.py", {"cwd": CWD}, env_git)
     msgs = tg("log", "--format=%s").stdout.splitlines()
-    check(sum("daily memory snapshot" in m for m in msgs) == 1, "daily commit made once per day (%s)" % msgs[:3])
+    check(sum("daily memory snapshot" in m for m in msgs) - n_daily0 == 1, "daily commit made once per day (%s)" % msgs[:3])
     # --- daily save: hook-written paths only; any other unsaved file blocks it; agents warn-only
     def daily_count():
         return sum("daily memory snapshot" in m for m in tg("log", "--format=%s").stdout.splitlines())
@@ -801,6 +830,7 @@ def main():
     open(os.path.join(roles_dir, "handoff-documenter.md"), "w").write("---\nname: handoff-documenter\n---\n")
     env_d = dict(env_nocpd, AGENTS_DIR=roles_dir)
     open(lessons, "w", encoding="utf-8").write(live_head)
+    tm_approve("smoke: restore the live head again")
     head_line = [l for l in live_head.split(MARKER_TXT)[0].splitlines() if l.startswith("- ")][0]
     rc, out, secs = run("subagent-doctrine.py", {"agent_type": "handoff-documenter"}, env_d)
     o = contract("subagent-doctrine.py[custom]", rc, out, secs)
@@ -827,16 +857,7 @@ def main():
         fh.write("\nSmoke canary: %s\n" % UNI)
     sa = lambda role: {"cwd": CWD, "hook_event_name": "SubagentStart", "agent_type": role,
                        "agent_id": "sa-" + role, "session_id": "smoke-session"}
-    # approval gate: throwaway keys (no passphrase) in a scratch GNUPGHOME; the hook reads only
-    # what the pinned key signed, so the fixture edits below are approved by a signed commit
-    # short path: gpg-agent's socket path has a length limit the scratch dir can exceed
-    gnupg = tempfile.mkdtemp(prefix="tmg-")
-    fpr_ok = make_key(gnupg, "Smoke Approver <ok@smoke>")
-    fpr_other = make_key(gnupg, "Smoke Other <other@smoke>")
-    sign_cfg = os.path.join(tm, "config", "memory-signing.json")
-    write_sign_cfg = lambda fpr: json.dump({"gnupghome": gnupg, "fingerprint": fpr},
-                                          open(sign_cfg, "w", encoding="utf-8"))
-    write_sign_cfg(fpr_ok)
+    # the hook reads only what the pinned key signed: approve the fixture edit (keys made at the top)
     am_commit(am, gnupg, fpr_ok, "smoke: approve canary line")
     rc, out, secs = run("subagent-memory.py", sa("handoff-documenter"), env_am)
     t = ctx(contract("subagent-memory.py[handoff-documenter]", rc, out, secs))
@@ -932,6 +953,66 @@ def main():
     os.remove(sign_cfg)
     t = gate()
     check(UNI not in t and "approval gate not configured" in t, "gate: no config -> fail closed with notice")
+    write_sign_cfg(fpr_ok)
+
+    # --- approval gate on team-memory (v2.1.0): LESSONS.md head and board HEADs
+    def lessons_ctx():
+        return ctx(json.loads(run("inject-lessons.py", {"cwd": CWD, "source": "startup"}, env_am)[1] or "{}"))
+
+    def board_ctx():
+        return ctx(json.loads(run("inject-knowledge.py", {"cwd": CWD, "source": "startup"}, env_am)[1] or "{}"))
+
+    def edit_head(path, divider, line):
+        """Insert line right after the title, inside the injected HEAD (above divider). Not at the
+        bottom: a HEAD near its budget drops its LAST section, which would hide the line."""
+        raw = open(path, encoding="utf-8-sig").read()
+        i = raw.find("\n") + 1
+        assert 0 < i < raw.find(divider)
+        open(path, "w", encoding="utf-8").write(raw[:i] + "\n" + line + "\n" + raw[i:])
+
+    tm_approve("smoke: approve state before the team-memory gate tests")
+    vboard = os.path.join(tm, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
+    d, b = lessons_ctx(), board_ctx()
+    check("approved commit" in d and "approved commit" in b and "pending user approval" not in d + b,
+          "team gate: approved doctrine and board load, nothing pending")
+    edit_head(lessons, MARKER_TXT, "- DOC-UNCOMMITTED-%s rule" % NONCE)
+    edit_head(vboard, "=== CANDIDATES ===", "- BOARD-UNCOMMITTED-%s fact" % NONCE)
+    d, b = lessons_ctx(), board_ctx()
+    check("DOC-UNCOMMITTED-" not in d and "pending user approval" in d and head_line in d,
+          "team gate: uncommitted LESSONS head edit not injected; approved head still is; pending notice")
+    check("BOARD-UNCOMMITTED-" not in b and "pending user approval" in b and "KNOWLEDGE_BOARD.md" in b,
+          "team gate: uncommitted board HEAD edit not injected; pending notice names the file")
+    am_commit(tm, None, None, "smoke: unsigned team-memory commit")
+    d, b = lessons_ctx(), board_ctx()
+    check("DOC-UNCOMMITTED-" not in d and "BOARD-UNCOMMITTED-" not in b,
+          "team gate: UNSIGNED commit on top is not injected (doctrine and board)")
+    am_commit(tm, gnupg, fpr_other, "smoke: team-memory signed by a different key")
+    d, b = lessons_ctx(), board_ctx()
+    check("DOC-UNCOMMITTED-" not in d and "BOARD-UNCOMMITTED-" not in b,
+          "team gate: commit signed by a NON-pinned key is not injected (doctrine and board)")
+    rc, out, _ = run("subagent-doctrine.py", {"agent_type": "handoff-documenter"}, env_d)
+    sd = ctx(json.loads(out)) if out.strip() else ""
+    check("DOC-UNCOMMITTED-" not in sd and head_line in sd,
+          "team gate: subagent doctrine also reads only the approved head")
+    tm_approve("smoke: approve the doctrine + board edits")
+    d, b = lessons_ctx(), board_ctx()
+    check("DOC-UNCOMMITTED-" in d and "BOARD-UNCOMMITTED-" in b and "pending user approval" not in d + b,
+          "team gate: after a pinned-key signed commit the edits load and nothing is pending (doc=%s board=%s pending=%s)"
+          % ("DOC-UNCOMMITTED-" in d, "BOARD-UNCOMMITTED-" in b,
+             [l for l in (d + "\n" + b).splitlines() if "pending user approval" in l][:2]))
+    write_sign_cfg("0" * 40)   # mutation: no commit carries this key
+    d, b = lessons_ctx(), board_ctx()
+    check(head_line not in d and "Standing doctrine NOT loaded" in d and len(d) < 400,
+          "team gate mutation: wrong pinned key -> no doctrine, one-line notice")
+    check("BOARD-UNCOMMITTED-" not in b and "Project knowledge for" in b and "NOT loaded" in b and len(b) < 400,
+          "team gate mutation: wrong pinned key -> no board, one-line notice")
+    p = subprocess.run(["py", os.path.join(SCRIPTS, "injection_check.py")], env=env_am, capture_output=True, text=True, cwd=CWD)
+    check(p.returncode == 1 and "FAIL  team-memory gate (doctrine + boards NOT loaded)" in p.stdout,
+          "injection_check: unapproved team-memory is a loud FAIL")
+    rc, out, secs = run("hook-status.py", {"cwd": CWD, "source": "startup"}, env_am)
+    bm = json.loads(out).get("systemMessage", "") if out.strip() else ""
+    check("doctrine NOT LOADED" in bm and "CHECK    FAILED" in bm,
+          "banner: unapproved team-memory shows doctrine NOT LOADED and CHECK FAILED")
     write_sign_cfg(fpr_ok)
     # --- injection_check.py: no-LLM check run by the banner on every launch
     ic = os.path.join(SCRIPTS, "injection_check.py")

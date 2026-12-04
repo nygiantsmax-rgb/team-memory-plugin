@@ -5,7 +5,9 @@ SessionStart output reaches only the main session (verified 2026-11-02: no subag
 contained the LESSONS head), so without this a role's craft rules that point at "the LESSONS
 head" pointed at text the role never saw. Injects the same budgeted LESSONS head that
 inject-lessons.py builds (one source of truth for the budget and trimming), as its OWN
-additionalContext field, separate from subagent-memory.py's role memory.
+additionalContext field, separate from subagent-memory.py's role memory. Since v2.1.0 that head is
+read from the newest team-memory commit signed by the approval key (gate.py), so a subagent gets
+only approved doctrine, or the one-line "NOT loaded" notice when there is none.
 
 Named custom roles only: agent_type (plugin prefix stripped) must have a definition file in
 ~/.claude/agents/<role>.md (override AGENTS_DIR). Built-ins (Explore, general-purpose, Plan,
