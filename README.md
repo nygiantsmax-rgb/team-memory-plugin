@@ -47,8 +47,8 @@ Installed and live since 2026-11-02 (`team-memory@team-memory-local`, user scope
 
 | Clone | Path | Role |
 |---|---|---|
-| DEV | `C:\Users\nygia\dev\team-memory-plugin` | where you edit and test. Sessions NEVER load it. |
-| LIVE | `C:\Users\nygia\.claude\team-memory-plugin-live` | the local marketplace points here. Hooks execute from here. Never edit it by hand. |
+| DEV | `%USERPROFILE%\dev\team-memory-plugin` | where you edit and test. Sessions NEVER load it. |
+| LIVE | `%USERPROFILE%\.claude\team-memory-plugin-live` | the local marketplace points here. Hooks execute from here. Never edit it by hand. |
 | cache | `~/.claude/plugins/cache/team-memory-local/team-memory/<version>` | an install record written by `claude plugin update`. **Never used** to run hooks. Do not edit or rely on it. |
 
 **Hooks run from wherever the local marketplace points** (`claude plugin list` "Read from", and
