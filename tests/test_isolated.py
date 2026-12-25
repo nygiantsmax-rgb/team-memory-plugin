@@ -6,6 +6,7 @@ Isolation (standing doctrine for write-capable code):
   - live files' mtimes are snapshotted before and asserted unchanged after
   - nonces planted in the copy prove each reader read the COPY, not the live tree
 Usage: py tests/test_isolated.py <scratch-dir>      Exit 0 = all pass, 1 = any failure.
+Needs tests/local_fixtures.json (your own projects; see tests/_fixtures.py).
 """
 import json
 import os
@@ -18,7 +19,11 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(REPO, "scripts")
 LIVE = os.path.join(os.path.expanduser("~"), ".claude", "team-memory")
 SETTINGS = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
-CWD = r"C:\Users\nygia\OneDrive\Desktop\Projects\Volitility Model"
+sys.path.insert(0, SCRIPTS)
+from _paths import slug  # noqa: E402
+import _fixtures  # noqa: E402
+CWD = _fixtures.load()["project_dir"]
+SLUG = slug(os.path.basename(CWD))
 NONCE = "NONCE-%d" % int(time.time())
 FAILS = []
 
@@ -76,7 +81,7 @@ def main():
     # plant nonces in the copy
     lp = os.path.join(copy, "LESSONS.md")
     open(lp, "w", encoding="utf-8").write("- " + NONCE + " doctrine\n" + open(lp, encoding="utf-8").read())
-    kp = os.path.join(copy, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
+    kp = os.path.join(copy, "projects", SLUG, "knowledge", "KNOWLEDGE_BOARD.md")
     open(kp, "w", encoding="utf-8").write(NONCE + " board\n" + open(kp, encoding="utf-8").read())
 
     # redirect the rollup's daily-commit repos too, so no git commit can reach a live repo
@@ -142,10 +147,10 @@ def main():
 
     # 6. log_lesson THROUGH THE SHIM, then rollup moves it into the copy's LESSONS tail
     rc = subprocess.run(["py", os.path.join(copy, "bin", "log_lesson.py"), "--lesson", NONCE + " rollup",
-                         "--project", "Volitility-Model", "--role", "plugin-test"], env=env, cwd=CWD,
+                         "--project", SLUG, "--role", "plugin-test"], env=env, cwd=CWD,
                         capture_output=True).returncode
     import glob as _g
-    inbox_glob = os.path.join(copy, "projects", "Volitility-Model", "inbox", "plugin-test__*__*.md")
+    inbox_glob = os.path.join(copy, "projects", SLUG, "inbox", "plugin-test__*__*.md")
     check(rc == 0 and len(_g.glob(inbox_glob)) == 1, "log_lesson via shim wrote one <role>__<ts>__<sha8>.md entry")
     rc, out, err = run(ps("rollup-runlog.ps1"), {"cwd": CWD, "hook_event_name": "Stop"}, env)
     tail = open(lp, encoding="utf-8").read()

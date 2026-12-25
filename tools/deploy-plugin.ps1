@@ -1,10 +1,10 @@
 # deploy-plugin.ps1 -- the ONLY way to change what Claude Code sessions run.
 #
 # Layout (2026-11-03):
-#   DEV   C:\Users\nygia\dev\team-memory-plugin          where you edit; NEVER loaded by sessions
-#   LIVE  C:\Users\nygia\.claude\team-memory-plugin-live  the local marketplace points HERE; hooks
-#                                                         execute from whatever is on disk here
-#   cache ~/.claude/plugins/cache/...                     an install record; NEVER executed
+#   DEV   %USERPROFILE%\dev\team-memory-plugin          where you edit; NEVER loaded by sessions
+#   LIVE  %USERPROFILE%\.claude\team-memory-plugin-live  the local marketplace points HERE; hooks
+#                                                        execute from whatever is on disk here
+#   cache ~/.claude/plugins/cache/...                    an install record; NEVER executed
 # Hooks run from wherever the local marketplace points (measured: the banner's "scripts at" line).
 # So LIVE only ever moves by fast-forward to a pushed, smoke-green commit, via this script.
 #

@@ -1,0 +1,24 @@
+{
+  "_comment": "Copy to local_fixtures.json (gitignored). Every folder must be a project that already has data under ~/.claude/team-memory/projects/<folder name, spaces as hyphens>/.",
+  "project_dir": "C:\\Users\\you\\Projects\\main-project",
+  "resolver_dirs": [
+    "C:\\Users\\you\\Projects\\main-project",
+    "C:\\Users\\you\\Projects\\second project"
+  ],
+  "board_checks": [
+    {
+      "label": "big-board",
+      "dir": "C:\\Users\\you\\Projects\\big-board-project",
+      "expect": ["## A heading in that board's HEAD"],
+      "whole_chunks": true,
+      "over_budget_footer": true
+    },
+    {
+      "label": "small-board",
+      "dir": "C:\\Users\\you\\Projects\\second project",
+      "expect": ["a phrase from that board's HEAD"],
+      "forbid": ["friction:"],
+      "min_chars": 3000
+    }
+  ]
+}

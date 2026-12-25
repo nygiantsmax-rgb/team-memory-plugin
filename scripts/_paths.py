@@ -51,7 +51,7 @@ def project_dir(project, make=False):
     """Folder of `project`. make=False: the path, whether or not it exists (for reads/checks).
     make=True (every WRITER): the existing project folder, with inbox/processed ensured inside it;
     if projects/<slug>/ does NOT exist, projects/_unscoped/ instead. A hook never creates a project
-    folder: sessions started in the home folder or a temp dir made stray projects (nygia, tmp, Temp).
+    folder: sessions started in the home folder or a temp dir made stray projects (<username>, tmp, Temp).
     New projects are created deliberately with init_project() (log_lesson.py --init-project NAME)."""
     d = os.path.join(PROJECTS_DIR, slug(project))
     if make:

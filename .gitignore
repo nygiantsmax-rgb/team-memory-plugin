@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 *.bak*
+# machine-specific test inputs and the private work list
+tests/local_fixtures.json
+TODO.md

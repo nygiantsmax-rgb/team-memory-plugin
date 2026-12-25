@@ -3,8 +3,9 @@
 
 For team-memory, agents and agent-memory: `git bundle create <dest>/<repo>-YYYYMMDD.bundle --all`
 (written to a .tmp name first), `git bundle verify`, then renamed into place. Destination:
-C:\\Users\\nygia\\OneDrive\\Backups\\claude-memory (override TEAM_MEMORY_BACKUP_DIR). OneDrive syncs
-the bundles off the machine; they are inert files, never executed or opened live.
+$TEAM_MEMORY_BACKUP_DIR if set, else ~/OneDrive/Backups/claude-memory when ~/OneDrive exists (OneDrive
+syncs the bundles off the machine), else ~/claude-memory-backups. Bundles are inert files, never
+executed or opened live.
 
 Retention, applied ONLY when every repo bundled and verified OK: per repo keep the 14 newest daily
 bundles plus the first bundle of each month for the 6 most recent months; delete the rest. On any
@@ -25,7 +26,10 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
 
-DEST = os.environ.get("TEAM_MEMORY_BACKUP_DIR") or r"C:\Users\nygia\OneDrive\Backups\claude-memory"
+_ONEDRIVE = os.path.join(_paths.HOME, "OneDrive")
+DEST = os.environ.get("TEAM_MEMORY_BACKUP_DIR") or (
+    os.path.join(_ONEDRIVE, "Backups", "claude-memory") if os.path.isdir(_ONEDRIVE)
+    else os.path.join(_paths.HOME, "claude-memory-backups"))
 REPOS = {
     "team-memory": _paths.ROOT,
     "agents": os.environ.get("AGENTS_DIR") or os.path.join(_paths.CLAUDE, "agents"),

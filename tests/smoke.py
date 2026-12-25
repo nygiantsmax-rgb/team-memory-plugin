@@ -7,6 +7,7 @@ field < FIELD_CAP chars, runtime < 5s (phantom path < 0.5s). Plus step-1 behavio
 budget cut at section boundaries, zero-## fallback, phantom row, real row, non-ASCII round-trip,
 scorecard excludes phantoms.
 Usage: py tests/smoke.py <scratch-dir>      Exit 0 = all pass, 1 = any failure.
+Needs tests/local_fixtures.json (your own projects; see tests/_fixtures.py).
 """
 import json
 import os
@@ -19,7 +20,13 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(REPO, "scripts")
 LIVE = os.path.join(os.path.expanduser("~"), ".claude", "team-memory")
-CWD = r"C:\Users\nygia\OneDrive\Desktop\Projects\Volitility Model"
+sys.path.insert(0, SCRIPTS)
+from _paths import slug  # noqa: E402
+import _fixtures  # noqa: E402
+FX = _fixtures.load()
+CWD = FX["project_dir"]
+PROJECT = os.path.basename(CWD)
+SLUG = slug(PROJECT)
 FIELD_CAP = 9500
 MARKER_TXT = "<!-- AUTO-APPENDED LESSONS BELOW"
 NONCE = "N%d" % int(time.time())
@@ -70,12 +77,7 @@ def classify_live_changes(before, after, nonce):
 
 
 LIVE_AM = os.path.join(os.path.expanduser("~"), ".claude", "agent-memory")
-REAL_PROJECTS = [
-    r"C:\Users\nygia\OneDrive\Desktop\Projects\Volitility Model",
-    r"C:\Users\nygia\OneDrive\Desktop\Projects\risk model",
-    r"C:\Users\nygia\OneDrive\Desktop\Projects\finance-tracker",
-    r"C:\Users\nygia\OneDrive\Desktop\Claude setup",
-]
+REAL_PROJECTS = FX["resolver_dirs"]
 
 
 def live_heads():
@@ -155,7 +157,7 @@ def main():
     no_repo_a, no_repo_m = os.path.join(scratch, "agents-norepo"), os.path.join(scratch, "am-norepo")
     os.makedirs(no_repo_a)
     os.makedirs(no_repo_m)
-    backup_dir = os.path.join(scratch, "backups")   # never the real OneDrive backup folder
+    backup_dir = os.path.join(scratch, "backups")   # never the real backup folder
     env = dict(os.environ, TEAM_MEMORY_DIR=tm, AGENTS_DIR=no_repo_a, AGENT_MEMORY_DIR=no_repo_m,
                TEAM_MEMORY_BACKUP_DIR=backup_dir)
     heads_before = live_heads()
@@ -217,38 +219,41 @@ def main():
 
     # --- board: non-ASCII + section trimming
     # --- 3c: boards inject HEAD only (above === CANDIDATES ===), 5000 budget, whole sections
-    board = os.path.join(tm, "projects", "Volitility-Model", "knowledge", "KNOWLEDGE_BOARD.md")
+    board = os.path.join(tm, "projects", SLUG, "knowledge", "KNOWLEDGE_BOARD.md")
     btxt = open(board, encoding="utf-8-sig").read()
-    check("=== CANDIDATES ===" in btxt, "Volitility board has the CANDIDATES divider")
+    check("=== CANDIDATES ===" in btxt, "%s board has the CANDIDATES divider" % SLUG)
     open(board, "w", encoding="utf-8").write(btxt.rstrip("\n") + "\n\n### 2026-11-02 - smoke / smoke\nlesson: CANDIDATE-ONLY "
                                              + NONCE + "\n")
     btxt_head = btxt[:btxt.find("=== CANDIDATES ===")]
     btxt_head = btxt_head[:btxt_head.rfind("<!--")] if "<!--" in btxt_head[-200:] else btxt_head
     btxt_head = btxt_head.strip()
     rc, out, secs = run("inject-knowledge.py", {"cwd": CWD, "source": "startup"}, env)
-    k = ctx(contract("inject-knowledge.py[Volitility]", rc, out, secs))
+    k = ctx(contract("inject-knowledge.py[%s]" % SLUG, rc, out, secs))
     check("CANDIDATE-ONLY" not in k and "consolidated by curator" not in k, "CANDIDATES section is never injected")
     if len(btxt_head) <= 5000:
-        check(btxt_head in k and "OVER BUDGET" not in k, "Volitility HEAD (%d chars) injected whole" % len(btxt_head))
+        check(btxt_head in k and "OVER BUDGET" not in k, "%s HEAD (%d chars) injected whole" % (SLUG, len(btxt_head)))
     check("[... truncated" not in k, "board never cut mid-text")
 
-    fin_cwd = REAL_PROJECTS[2]
-    fin = open(os.path.join(tm, "projects", "finance-tracker", "knowledge", "KNOWLEDGE_BOARD.md"), encoding="utf-8-sig").read()
-    fin_head = fin[:fin.find("=== CANDIDATES ===")]
-    rc, out, secs = run("inject-knowledge.py", {"cwd": fin_cwd, "source": "startup"}, env)
-    k = ctx(contract("inject-knowledge.py[finance-tracker]", rc, out, secs))
-    check("## Recovery playbook: contaminated workbook" in k and "surgical fix" in k,
-          "finance-tracker: recovery playbook is in the HEAD and loads")
-    if len(fin_head.strip()) > 5000:
-        check(k.startswith("BOARD OVER BUDGET (") and "/5000)" in k.splitlines()[0] and "Not loaded (read the file):" in k,
-              "finance-tracker over budget: BOARD OVER BUDGET (n/5000) first line + Not loaded footer")
-    body = k.split("\n", 2)[-1].split("\nNot loaded (read the file):")[0]
-    check(all(c.strip() in fin_head for c in body.split("\n\n")[1:] if c.strip()),
-          "finance-tracker: injected HEAD chunks are whole (no mid-text cut)")
-    rc, out, secs = run("inject-knowledge.py", {"cwd": REAL_PROJECTS[1], "source": "startup"}, env)
-    k = ctx(contract("inject-knowledge.py[risk-model]", rc, out, secs))
-    check(len(k) > 3000 and "Tail index from a confidence level" in k and "friction:" not in k,
-          "risk-model: promoted HEAD loads (%d chars), no friction noise" % len(k))
+    # per-project board checks from local_fixtures.json (expected HEAD phrases, budget footer, whole chunks)
+    for bc in FX["board_checks"]:
+        label = bc.get("label") or os.path.basename(bc["dir"])
+        rc, out, secs = run("inject-knowledge.py", {"cwd": bc["dir"], "source": "startup"}, env)
+        k = ctx(contract("inject-knowledge.py[%s]" % label, rc, out, secs))
+        check(all(e in k for e in bc["expect"]) and not any(f in k for f in bc.get("forbid", []))
+              and len(k) > bc.get("min_chars", 0),
+              "%s: expected HEAD phrases load (%d chars), no forbidden text" % (label, len(k)))
+        if bc.get("whole_chunks") or bc.get("over_budget_footer"):
+            bfile = os.path.join(tm, "projects", slug(os.path.basename(bc["dir"])), "knowledge", "KNOWLEDGE_BOARD.md")
+            bfull = open(bfile, encoding="utf-8-sig").read()
+            bhead = bfull[:bfull.find("=== CANDIDATES ===")]
+            if bc.get("over_budget_footer") and len(bhead.strip()) > 5000:
+                check(k.startswith("BOARD OVER BUDGET (") and "/5000)" in k.splitlines()[0]
+                      and "Not loaded (read the file):" in k,
+                      "%s over budget: BOARD OVER BUDGET (n/5000) first line + Not loaded footer" % label)
+            if bc.get("whole_chunks"):
+                body = k.split("\n", 2)[-1].split("\nNot loaded (read the file):")[0]
+                check(all(c.strip() in bhead for c in body.split("\n\n")[1:] if c.strip()),
+                      "%s: injected HEAD chunks are whole (no mid-text cut)" % label)
 
     legacy = os.path.join(tm, "projects", "legacy-proj", "knowledge")
     os.makedirs(legacy)
@@ -274,7 +279,7 @@ def main():
           "board CANDIDATES capped at 30, 5 oldest archived, HEAD untouched")
 
     # --- SubagentStop: phantom (missing transcript path) must be fast and write a phantom row
-    runs = os.path.join(tm, "projects", "Volitility Model".replace(" ", "-"), "runs.jsonl")
+    runs = os.path.join(tm, "projects", SLUG, "runs.jsonl")
     phantom = {"cwd": CWD, "hook_event_name": "SubagentStop", "agent_type": "",
                "agent_id": "phantom-smoke-1", "session_id": "smoke-session",
                "agent_transcript_path": os.path.join(scratch, "does-not-exist.jsonl"),
@@ -362,7 +367,6 @@ def main():
     check(p.returncode == 0, "rollup-scorecard --self-test passes")
 
     # --- 3a: project resolver (rename guard, worktree/subfolder mapping, CLAUDE_PROJECT_DIR)
-    sys.path.insert(0, SCRIPTS)
     import _paths as P
     saved_cpd = os.environ.pop("CLAUDE_PROJECT_DIR", None)
     for folder in REAL_PROJECTS:
@@ -393,23 +397,23 @@ def main():
 
     # --- 3a: inbox names: two same-role logs in one second are both kept; no-role file parses
     env_nocpd = {k: v for k, v in env.items() if k != "CLAUDE_PROJECT_DIR"}
-    inbox = os.path.join(tm, "projects", "Volitility-Model", "inbox")
+    inbox = os.path.join(tm, "projects", SLUG, "inbox")
     for f in os.listdir(inbox):
         if f.endswith(".md"):
             os.remove(os.path.join(inbox, f))
     for les in ("first same-role lesson " + UNI, "second same-role lesson"):
-        subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--project", "Volitility Model",
+        subprocess.run(["py", os.path.join(SCRIPTS, "log_lesson.py"), "--project", PROJECT,
                         "--role", "smoke-role", "--lesson", les], env=env_nocpd, cwd=CWD, capture_output=True)
     names = sorted(f for f in os.listdir(inbox) if f.startswith("smoke-role__"))
     check(len(names) == 2 and all(n.count("__") == 2 for n in names),
           "two same-role logs both kept as <role>__<ts>__<sha8>.md (%s)" % names)
     check(not [f for f in os.listdir(inbox) if f.endswith(".tmp")], "no temp files left in inbox")
     open(os.path.join(inbox, "norole-tester__20261102000000__deadbeef.md"), "w", encoding="utf-8").write(
-        "project: Volitility-Model\ntask: t\nlesson: a lesson with no role line\n")
+        "project: %s\ntask: t\nlesson: a lesson with no role line\n" % SLUG)
     rc, out, secs = run("rollup-runlog.ps1", {"cwd": CWD, "hook_event_name": "Stop"}, env_nocpd)
     res = open(os.path.join(tm, "RESUME.md"), encoding="utf-8-sig").read()
     les_txt = open(lessons, encoding="utf-8-sig").read()
-    check("| Volitility-Model | norole-tester |" in res and "/ norole-tester\n" in les_txt.replace("\r\n", "\n"),
+    check("| %s | norole-tester |" % SLUG in res and "/ norole-tester\n" in les_txt.replace("\r\n", "\n"),
           "lesson file with no role: line records role from the filename prefix")
     check(les_txt.count("same-role lesson") == 2 and UNI in les_txt, "both same-role lessons rolled up, non-ASCII intact")
 
@@ -421,7 +425,7 @@ def main():
     check("has no team-memory folder" not in out, "banner silent for a known project")
 
     # --- 3b: rollup port: ledger seed, dedup, near-dup, lock, concurrency, divider, daily commit
-    def log(lesson, project="Volitility Model", role="smoke3b", domain=None):
+    def log(lesson, project=PROJECT, role="smoke3b", domain=None):
         cmd = ["py", os.path.join(SCRIPTS, "log_lesson.py"), "--project", project, "--role", role, "--lesson", lesson]
         if domain:
             cmd += ["--domain", domain]
